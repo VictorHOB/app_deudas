@@ -1,23 +1,16 @@
-import { useRef, useState, type ComponentProps, type ComponentRef } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useRef, useState, type ComponentRef } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
+import { InteractivePressable as NavigationButton } from './interactive-pressable';
+
 import { formatMoney } from '@/constants/general-preview';
+import { allMovements, cashTotals, movementStatus } from '@/constants/finance-preview';
 import { accountTotals, groupChildren, groupPath, groupTotals, locatedMovements, locationPath, MAX_GROUP_LEVELS, sampleGroup, type SampleGroup } from '@/constants/group-layout-preview';
 import { financialColor, type ReviewColors } from '@/constants/palettes';
-import { FontSize, surfaceBorder } from '@/constants/visual-tokens';
+import { Border, ControlSize, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 
 type Props = { current: SampleGroup; colors: ReviewColors; openGroup: (group: SampleGroup) => void; stressTest?: boolean };
-
-function NavigationButton({ colors, style, ...props }: ComponentProps<typeof Pressable> & { colors: ReviewColors }) {
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  return <Pressable {...props} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
-    onFocus={() => setFocused(Platform.OS === 'web')} onBlur={() => setFocused(false)} android_ripple={{ color: colors.backgroundSelected }}
-    style={(state) => [typeof style === 'function' ? style(state) : style,
-      !props.disabled && (hovered || focused || state.pressed) && { backgroundColor: colors.backgroundSelected, borderColor: colors.accent },
-      state.pressed && { opacity: 0.7 }, props.disabled && { opacity: 0.45 }]} />;
-}
 
 export function GroupNavigation({ current, colors, openGroup, stressTest = false }: Props) {
   const { fontScale } = useWindowDimensions();
@@ -43,6 +36,10 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
   const fullPath = route.map(label).join(' › ') || 'Inicio';
   const pending = current.kind === 'account' || includeChildren ? groupTotals(current.id) : { receivable: 0, payable: 0 };
   const account = current.kind === 'account' ? accountTotals(current) : null;
+  const ownMoney = current.id === 'dinero';
+  const available = cashTotals(allMovements()).current;
+  const cashChange = cashTotals(movements).current;
+  const signedMoney = (amount: number) => amount === 0 ? 'Sin cambio' : `${amount > 0 ? '+' : '−'}${money(Math.abs(amount))}`;
   const canCreateCategory = current.kind !== 'account' && route.length < MAX_GROUP_LEVELS;
   const locationType = current.kind === 'account' ? 'CUENTA' : route.length > 1 ? 'SUBCATEGORÍA' : 'CATEGORÍA';
   const iconActions = Platform.OS === 'android';
@@ -61,7 +58,7 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
           <NavigationButton colors={colors} key={id} accessibilityRole="button" accessibilityState={{ selected: supertype?.id === id }}
             onPress={() => go(sampleGroup(id))}
             style={[styles.supertype, { flex: id === 'dinero' ? 0.9 : 1.4, borderBottomColor: supertype?.id === id ? colors.accent : 'transparent' }]}>
-            <Text style={{ color: supertype?.id === id ? colors.accent : colors.textSecondary,
+            <Text style={{ ...Typography.secondary, color: supertype?.id === id ? colors.accent : colors.textSecondary,
               fontWeight: supertype?.id === id ? '700' : '400', textAlign: 'center' }}>{sampleGroup(id).name}</Text>
           </NavigationButton>
         ))}
@@ -73,12 +70,12 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
             {route.length === 0 && <Text style={[styles.placeholder, { color: colors.textSecondary }]}>Ubicación</Text>}
             {route.map((group, index) => (
               <View key={group.id} style={styles.pathPart}>
-                {index > 0 && <Text style={{ color: colors.textSecondary }}>›</Text>}
+                {index > 0 && <Text style={[Typography.secondary, { color: colors.textSecondary }]}>›</Text>}
                 <NavigationButton colors={colors} accessibilityRole="button" accessibilityLabel={`Ir a ${label(group)}`}
                   accessibilityState={{ selected: index === route.length - 1 }} onPress={() => go(group)}
                   style={[styles.crumb, { maxWidth: routeWidth > 0 ? Math.max(120, routeWidth - 16) : undefined,
                     backgroundColor: colors.backgroundSelected, borderColor: colors.border }]}>
-                  <Text style={{ color: colors.accent }}>{label(group)}</Text>
+                  <Text style={[Typography.secondary, { color: colors.accent }]}>{label(group)}</Text>
                 </NavigationButton>
               </View>
             ))}
@@ -110,12 +107,12 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
           {(['category', 'account'] as const).map((kind) => (
             <NavigationButton colors={colors} key={kind} accessibilityRole="button"
               onPress={() => { setCreationMenu(false); setCreationHint(kind); }} style={styles.menuOption}>
-              <Text style={{ color: colors.accent }}>{kind === 'category' ? 'Nueva categoría' : 'Nueva cuenta'}</Text>
+              <Text style={[Typography.secondary, { color: colors.accent }]}>{kind === 'category' ? 'Nueva categoría' : 'Nueva cuenta'}</Text>
               <Text style={[styles.caption, { color: colors.textSecondary }]}>{kind === 'category' ? 'Organiza registros y cuentas.' : 'Agrupa movimientos de un mismo asunto.'}</Text>
             </NavigationButton>
           ))}
           <NavigationButton colors={colors} accessibilityRole="button" onPress={() => setCreationMenu(false)} style={styles.menuOption}>
-            <Text style={{ color: colors.textSecondary }}>Cerrar</Text>
+            <Text style={[Typography.secondary, { color: colors.textSecondary }]}>Cerrar</Text>
           </NavigationButton>
         </View>
       )}
@@ -124,7 +121,7 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
       <NavigationButton colors={colors} accessibilityRole="button" accessibilityState={{ expanded: exploring }} onPress={() => setExploring(!exploring)} style={styles.toggle}>
         <View style={styles.navigationTitle}>
           <Text style={[styles.caption, { color: colors.textSecondary }]}>{locationType}</Text>
-          <Text style={{ color: colors.accent }}>{exploring ? 'Ocultar ▴' : 'Explorar ▾'}</Text>
+          <Text style={[Typography.secondary, { color: colors.accent }]}>{exploring ? 'Ocultar ▴' : 'Explorar ▾'}</Text>
         </View>
       </NavigationButton>
       {exploring && (
@@ -134,11 +131,11 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
               <NavigationButton colors={colors} key={child.id} accessibilityRole="button" accessibilityLabel={`Abrir ${label(child)}`} onPress={() => go(child)}
                 style={[styles.folder, { borderColor: surfaceBorder(colors), backgroundColor: colors.backgroundElement }]}>
                 <Text style={[styles.folderName, { color: colors.text }]}>{label(child)}</Text>
-                <Text style={{ color: colors.accent }}>›</Text>
+                <Text style={[Typography.secondary, { color: colors.accent }]}>›</Text>
               </NavigationButton>
             ))}
           </View>
-          {!children.length && <Text style={{ color: colors.textSecondary }}>{route.length === MAX_GROUP_LEVELS ? 'Último nivel de navegación. Puedes registrar aquí.' : current.kind === 'account' ? 'Esta cuenta no tiene subniveles.' : 'Sin categorías ni cuentas dentro. Puedes registrar aquí.'}</Text>}
+          {!children.length && <Text style={[Typography.secondary, { color: colors.textSecondary }]}>{route.length === MAX_GROUP_LEVELS ? 'Último nivel de navegación. Puedes registrar aquí.' : current.kind === 'account' ? 'Esta cuenta no tiene subniveles.' : 'Sin categorías ni cuentas dentro. Puedes registrar aquí.'}</Text>}
         </View>
       )}
       </View>
@@ -152,17 +149,23 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
               <NavigationButton colors={colors} key={String(include)} accessibilityRole="button" accessibilityState={{ selected: includeChildren === include }}
                 onPress={() => setIncludeChildren(include)} style={[styles.scope, { borderColor: includeChildren === include ? colors.accent : colors.border,
                   backgroundColor: includeChildren === include ? colors.backgroundSelected : colors.backgroundElement }]}>
-                <Text style={{ color: colors.text }}>{includeChildren === include ? '✓ ' : ''}{include ? 'Incluir subniveles' : 'Solo aquí'}</Text>
+                <Text style={[Typography.body, { color: colors.text }]}>{includeChildren === include ? '✓ ' : ''}{include ? 'Incluir subniveles' : 'Solo aquí'}</Text>
               </NavigationButton>
             ))}
           </View>
         )}
-        <Text style={[styles.caption, { color: colors.textSecondary }]}>{includeChildren && current.kind !== 'account' ? 'Esta ubicación y sus subniveles' : 'Solo esta ubicación'}</Text>
+        <Text style={[styles.caption, { color: colors.textSecondary }]}>
+          {ownMoney ? 'Saldo global de todas tus cuentas. El alcance seleccionado filtra el historial.'
+            : account ? 'Total = cerrado + pendiente. Cerrado incluye pagos, cobros y condonaciones.'
+              : `${includeChildren ? 'Esta ubicación y sus subniveles' : 'Solo esta ubicación'} · Pendientes`}
+        </Text>
         <View style={styles.summaryValues}>
           {(account ? [
             { label: 'Total', value: account.total, color: colors.text },
             { label: 'Cerrado', value: account.closed, color: colors.textSecondary },
             { label: 'Pendiente', value: account.pending, color: financialColor(colors, current.kind === 'account' ? current.direction : 'neutral', account.pending) },
+          ] : ownMoney ? [
+            { label: 'Dinero disponible', value: available, color: financialColor(colors, 'neutral', available) },
           ] : [
             { label: 'Por cobrar', value: pending.receivable, color: financialColor(colors, 'receivable', pending.receivable) },
             { label: 'Por pagar', value: pending.payable, color: financialColor(colors, 'payable', pending.payable) },
@@ -177,10 +180,18 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
             </View>
           ))}
         </View>
+        {account && (
+          <View style={styles.settlement}>
+            <Text style={[styles.caption, { color: colors.textSecondary }]}>
+              Dentro de cerrado: {current.kind === 'account' && current.direction === 'receivable' ? 'cobrado' : 'pagado'} {money(account.settled)} + condonado {money(account.forgiven)}.
+            </Text>
+            <Text style={[styles.caption, { color: colors.textSecondary }]}>Efecto de esta cuenta en Mi dinero: {signedMoney(cashChange)}.</Text>
+          </View>
+        )}
       </View>
       <View style={[styles.movements, { backgroundColor: colors.backgroundElement, borderColor: surfaceBorder(colors) }]}>
         <Text style={[styles.heading, { color: colors.text }]}>Movimientos · {movements.length}</Text>
-        {!movements.length && <Text style={{ color: colors.textSecondary }}>No hay movimientos para este alcance.</Text>}
+        {!movements.length && <Text style={[Typography.secondary, { color: colors.textSecondary }]}>No hay movimientos para este alcance.</Text>}
         {movements.map((movement) => {
           const origin = sampleGroup(movement.locationId);
           const colorKind = movement.kind === 'cargo' && origin.kind === 'account' ? origin.direction : 'closed';
@@ -195,8 +206,9 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
                 <Text style={[styles.caption, { color: colors.textSecondary }]}>{movement.date.split('-').reverse().join('/')}</Text>
               </View>
               <View style={styles.amount}>
-                <Text style={{ color: financialColor(colors, colorKind, movement.amount), fontVariant: ['tabular-nums'] }}>{money(movement.amount)}</Text>
-                <Text style={[styles.caption, { color: colors.textSecondary }]}>{movement.kind === 'cargo' ? 'Cargo' : 'Cerrado'}</Text>
+                <Text style={[Typography.value, { color: financialColor(colors, colorKind, movement.amount) }]}>{money(movement.amount)}</Text>
+                <Text style={[styles.caption, { color: colors.textSecondary }]}>{movementStatus(movement)}</Text>
+                <Text style={[styles.caption, { color: colors.textSecondary }]}>Mi dinero: {signedMoney(movement.cashChange)}</Text>
               </View>
             </View>
           );
@@ -207,45 +219,46 @@ export function GroupNavigation({ current, colors, openGroup, stressTest = false
 }
 
 const styles = StyleSheet.create({
-  frame: { gap: 16 },
-  headerZone: { borderWidth: 1, borderRadius: 16, overflow: 'hidden' },
-  supertypes: { flexDirection: 'row', marginHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, marginTop: 8 },
-  supertype: { flex: 1, minHeight: 56, paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 2, justifyContent: 'center' },
-  address: { gap: 8, padding: 12 },
-  route: { width: '100%', minWidth: 0, minHeight: 48, justifyContent: 'center' },
+  frame: { gap: Space.md },
+  headerZone: { borderWidth: Border.regular, borderRadius: Radius.surface, overflow: 'hidden' },
+  supertypes: { flexDirection: 'row', marginHorizontal: Space.sm, borderBottomWidth: StyleSheet.hairlineWidth, marginTop: Space.xs },
+  supertype: { flex: 1, minHeight: ControlSize.compact, paddingVertical: Space.xs, paddingHorizontal: Space.xxs, borderBottomWidth: Border.selected, justifyContent: 'center' },
+  address: { gap: Space.xs, padding: Space.sm },
+  route: { width: '100%', minWidth: 0, minHeight: ControlSize.touch, justifyContent: 'center' },
   routeScroll: { width: '100%' },
-  crumbs: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 6 },
-  pathPart: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  crumb: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 10, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8 },
-  placeholder: { fontStyle: 'italic', paddingHorizontal: 10 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
-  iconAction: { width: 48, height: 48, padding: 0, alignItems: 'center', overflow: 'hidden' },
-  actionText: { fontSize: 13 },
-  create: { padding: 10, minHeight: 48, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
-  note: { padding: 12 },
-  creationMenu: { alignSelf: 'flex-end', width: '100%', maxWidth: 340, marginBottom: 12, borderWidth: 1, borderRadius: 12, padding: 12, gap: 4 },
-  menuOption: { minHeight: 48, padding: 10, borderRadius: 8, gap: 4, justifyContent: 'center' },
-  caption: { fontSize: FontSize.secondary, lineHeight: 20 },
-  bodyText: { fontSize: FontSize.body },
-  toggle: { paddingHorizontal: 16, paddingVertical: 8, minHeight: 48, justifyContent: 'center' },
+  crumbs: { flexDirection: 'row', alignItems: 'center', minHeight: ControlSize.touch, gap: Space.xs },
+  pathPart: { flexDirection: 'row', alignItems: 'center', gap: Space.xs },
+  crumb: { minHeight: ControlSize.touch, justifyContent: 'center', paddingHorizontal: Space.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: Radius.small },
+  placeholder: { fontStyle: 'italic', paddingHorizontal: Space.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: Space.xs },
+  iconAction: { width: ControlSize.touch, height: ControlSize.touch, padding: Space.none, alignItems: 'center', overflow: 'hidden' },
+  actionText: { ...Typography.label },
+  create: { padding: Space.sm, minHeight: ControlSize.touch, borderRadius: Radius.control, borderWidth: Border.regular, justifyContent: 'center' },
+  note: { padding: Space.sm },
+  creationMenu: { alignSelf: 'flex-end', width: '100%', maxWidth: 340, marginBottom: Space.sm, borderWidth: Border.regular, borderRadius: Radius.surface, padding: Space.sm, gap: Space.xxs },
+  menuOption: { minHeight: ControlSize.touch, padding: Space.sm, borderRadius: Radius.small, gap: Space.xxs, justifyContent: 'center' },
+  caption: { ...Typography.secondary },
+  bodyText: { ...Typography.body },
+  toggle: { paddingHorizontal: Space.md, paddingVertical: Space.xs, minHeight: ControlSize.touch, justifyContent: 'center' },
   navigationZone: { borderTopWidth: StyleSheet.hairlineWidth },
-  navigationTitle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  navigation: { paddingHorizontal: 12, paddingBottom: 12, gap: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  folder: { minWidth: 120, flexBasis: 140, flexGrow: 1, maxWidth: 230, minHeight: 52, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, gap: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  folderName: { fontSize: FontSize.body, fontWeight: '500', flexShrink: 1 },
-  summaryZone: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 },
-  summaryValues: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingTop: 4 },
-  summaryValue: { flexGrow: 1, flexBasis: 80, gap: 6 },
-  summaryAmount: { fontSize: FontSize.amount, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  movements: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 },
-  heading: { fontSize: FontSize.section, fontWeight: '600' },
-  scopes: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  scope: { minHeight: 48, padding: 10, borderWidth: 1, borderRadius: 10, justifyContent: 'center' },
-  movement: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  movementText: { flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0, gap: 6 },
-  origin: { minHeight: 48, justifyContent: 'center' },
-  amount: { alignItems: 'flex-end', gap: 6 },
+  navigationTitle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: Space.xs },
+  navigation: { paddingHorizontal: Space.sm, paddingBottom: Space.sm, gap: Space.sm },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm },
+  folder: { minWidth: 120, flexBasis: 140, flexGrow: 1, maxWidth: 230, minHeight: ControlSize.row, borderWidth: Border.regular, borderRadius: Radius.control, paddingHorizontal: Space.sm, paddingVertical: Space.xs, gap: Space.xs, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  folderName: { ...Typography.body, fontWeight: '500', flexShrink: 1 },
+  summaryZone: { borderWidth: Border.regular, borderRadius: Radius.surface, padding: Space.md, gap: Space.sm },
+  summaryValues: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.md, paddingTop: Space.xxs },
+  summaryValue: { flexGrow: 1, flexBasis: 80, gap: Space.xs },
+  settlement: { gap: Space.xs },
+  summaryAmount: { ...Typography.amount },
+  movements: { borderWidth: Border.regular, borderRadius: Radius.surface, padding: Space.md, gap: Space.sm },
+  heading: { ...Typography.section },
+  scopes: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.xs },
+  scope: { minHeight: ControlSize.touch, padding: Space.sm, borderWidth: Border.regular, borderRadius: Radius.control, justifyContent: 'center' },
+  movement: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm, paddingVertical: Space.sm, borderBottomWidth: StyleSheet.hairlineWidth },
+  movementText: { flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0, gap: Space.xs },
+  origin: { minHeight: ControlSize.touch, justifyContent: 'center' },
+  amount: { alignItems: 'flex-end', gap: Space.xs },
 });
 
 

@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import type { ReviewColors } from '@/constants/palettes';
+import { Border, ControlSize, Interaction, Radius, Space, Typography } from '@/constants/visual-tokens';
+import { InteractivePressable } from './interactive-pressable';
 
 type Props = {
   label: string;
@@ -25,15 +27,15 @@ export function ModeSelector({ label, value, options, colors, onChange, compact 
 
   return (
     <>
-      <Pressable ref={trigger} accessibilityRole="button"
+      <InteractivePressable colors={colors} ref={trigger} accessibilityRole="button"
         accessibilityLabel={`${label}: ${selected?.label}. Cambiar modo`}
         accessibilityState={{ expanded: open }} onPress={() => setOpen(true)}
         style={[styles.trigger, compact && styles.compactTrigger,
-          compact && { minHeight: Math.max(56, Math.ceil(36 * fontScale + 16)) },
+          compact && { minHeight: Math.max(ControlSize.compact, Math.ceil(Typography.label.lineHeight * 2 * fontScale + Space.md)) },
           { borderColor: colors.border, backgroundColor: colors.backgroundSelected }]}>
         <Text style={[styles.text, compact && styles.compactText, { color: colors.accent }]}>{selected?.label}</Text>
         <Text style={{ color: colors.accent }}>▾</Text>
-      </Pressable>
+      </InteractivePressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
         <View style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
@@ -41,19 +43,19 @@ export function ModeSelector({ label, value, options, colors, onChange, compact 
           <View accessibilityViewIsModal style={[styles.menu, { backgroundColor: colors.backgroundElement, borderColor: colors.border }]}>
             <View style={styles.header}>
               <Text style={[styles.heading, { color: colors.text }]}>{label}</Text>
-              <Pressable onPress={close} accessibilityRole="button" style={styles.close}>
-                <Text style={{ color: colors.accent }}>Cerrar</Text>
-              </Pressable>
+              <InteractivePressable colors={colors} onPress={close} accessibilityRole="button" style={styles.close}>
+                <Text style={[Typography.secondary, { color: colors.accent }]}>Cerrar</Text>
+              </InteractivePressable>
             </View>
             <ScrollView>
               {options.map((option) => (
-                <Pressable key={option.id} accessibilityRole="radio"
+                <InteractivePressable colors={colors} key={option.id} accessibilityRole="radio"
                   accessibilityState={{ checked: option.id === value }}
                   onPress={() => { onChange(option.id); close(); }}
                   style={[styles.option, { backgroundColor: option.id === value ? colors.backgroundSelected : colors.backgroundElement }]}>
                   <Text style={[styles.text, { color: colors.text }]}>{option.label}</Text>
                   <Text style={{ color: colors.accent }}>{option.id === value ? '✓' : ''}</Text>
-                </Pressable>
+                </InteractivePressable>
               ))}
             </ScrollView>
           </View>
@@ -64,14 +66,14 @@ export function ModeSelector({ label, value, options, colors, onChange, compact 
 }
 
 const styles = StyleSheet.create({
-  trigger: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, minHeight: 48, borderRadius: 10, borderWidth: 1 },
-  text: { flex: 1, fontSize: 14, lineHeight: 20 },
-  compactTrigger: { padding: 8, gap: 4, minHeight: 56 },
-  compactText: { fontSize: 13, lineHeight: 18, includeFontPadding: false },
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: '#00000066' },
-  menu: { width: '100%', maxWidth: 420, maxHeight: '80%', padding: 12, borderRadius: 18, borderWidth: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-  heading: { flex: 1, fontSize: 18, fontWeight: '600' },
-  close: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
-  option: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, padding: 12, borderRadius: 8, marginBottom: 4 },
+  trigger: { flexDirection: 'row', alignItems: 'center', gap: Space.xs, padding: Space.sm, minHeight: ControlSize.touch, borderRadius: Radius.control, borderWidth: Border.regular },
+  text: { ...Typography.secondary, flex: 1 },
+  compactTrigger: { padding: Space.xs, gap: Space.xxs, minHeight: ControlSize.compact },
+  compactText: { ...Typography.label, includeFontPadding: false },
+  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Space.lg, backgroundColor: Interaction.scrim },
+  menu: { width: '100%', maxWidth: 420, maxHeight: '80%', padding: Space.sm, borderRadius: Radius.surface, borderWidth: Border.regular },
+  header: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, marginBottom: Space.xs },
+  heading: { ...Typography.section, flex: 1 },
+  close: { minHeight: ControlSize.touch, justifyContent: 'center', paddingHorizontal: Space.sm, borderRadius: Radius.control },
+  option: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, minHeight: ControlSize.row, padding: Space.sm, borderRadius: Radius.small, marginBottom: Space.xxs },
 });

@@ -6,7 +6,7 @@ import {
   TabTrigger,
   TabTriggerSlotProps,
 } from 'expo-router/ui';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import type { ComponentProps } from 'react';
@@ -14,6 +14,10 @@ import type { ComponentProps } from 'react';
 import { ThemeSwitch } from './theme-switch';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
+import { InteractivePressable } from './interactive-pressable';
+import { useAppTheme } from '@/contexts/app-theme';
+import { semanticPalette } from '@/constants/palettes';
+import { ControlSize, Radius, Space } from '@/constants/visual-tokens';
 
 export default function AppTabs() {
   return (
@@ -22,11 +26,16 @@ export default function AppTabs() {
       <TabList asChild>
         <CustomTabList>
           <TabTrigger name="home" href="/" asChild>
-            <TabButton>Principal</TabButton>
+            <TabButton>Inicio</TabButton>
           </TabTrigger>
-          <TabTrigger name="navegacion" href="/navegacion" asChild>
-            <TabButton>Navegación</TabButton>
+          <TabTrigger name="personas" href="/personas" asChild>
+            <TabButton>Personas</TabButton>
           </TabTrigger>
+          <TabTrigger name="movimientos" href="/movimientos" asChild>
+            <TabButton>Movimientos</TabButton>
+          </TabTrigger>
+          <TabTrigger name="navegacion" href="/navegacion" style={{ display: 'none' }} />
+          {__DEV__ && <TabTrigger name="revision_movimientos" href="/revision_movimientos" style={{ display: 'none' }} />}
         </CustomTabList>
       </TabList>
     </Tabs>
@@ -34,19 +43,18 @@ export default function AppTabs() {
 }
 
 export function TabButton({ children, isFocused, style, ...props }: TabButtonProps) {
+  const { scheme } = useAppTheme();
+  const colors = semanticPalette[scheme];
   return (
-    <Pressable {...props} style={(state) => [
+    <InteractivePressable {...props} colors={colors} style={(state) => [
+      styles.tabButtonView,
+      { backgroundColor: isFocused ? colors.backgroundSelected : colors.backgroundElement },
       typeof style === 'function' ? style(state) : style,
-      state.pressed && styles.pressed,
     ]}>
-      <ThemedView
-        type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
-        style={styles.tabButtonView}>
         <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
           {children}
         </ThemedText>
-      </ThemedView>
-    </Pressable>
+    </InteractivePressable>
   );
 }
 
@@ -55,11 +63,11 @@ type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & {
 };
 
 export function CustomTabList(props: TabListProps) {
-
+  const compact = useWindowDimensions().width < 600;
   return (
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>
-        <View style={styles.brandText}><ThemeSwitch /></View>
+        <View style={[styles.brandText, compact && styles.mobileBrand]}><ThemeSwitch /></View>
 
         {props.children}
 
@@ -78,25 +86,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   innerContainer: {
+    width: '100%',
+    minWidth: 0,
+    flexShrink: 1,
     flexWrap: 'wrap',
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
-    borderRadius: Spacing.five,
+    borderRadius: Radius.capsule,
     flexDirection: 'row',
     alignItems: 'center',
-    flexGrow: 1,
+    flexGrow: 0,
     gap: Spacing.one,
     maxWidth: MaxContentWidth,
   },
   brandText: {
     marginRight: 'auto',
   },
-  pressed: {
-    opacity: 0.7,
+  mobileBrand: {
+    width: '100%',
+    marginRight: 0,
+    alignItems: 'flex-end',
   },
   tabButtonView: {
-    paddingVertical: Spacing.one,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Spacing.three,
+    minHeight: ControlSize.touch,
+    justifyContent: 'center',
+    paddingVertical: Space.xxs,
+    paddingHorizontal: Space.xs,
+    borderRadius: Radius.surface,
   },
 });

@@ -7,6 +7,7 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 import { semanticPalette } from './palettes';
+import { Space } from './visual-tokens';
 
 export const Colors = {
   light: semanticPalette.light,
@@ -41,13 +42,13 @@ export const Fonts = Platform.select({
 });
 
 export const Spacing = {
-  half: 2,
-  one: 4,
-  two: 8,
-  three: 16,
-  four: 24,
-  five: 32,
-  six: 64,
+  half: Space.hair,
+  one: Space.xxs,
+  two: Space.xs,
+  three: Space.md,
+  four: Space.xl,
+  five: Space.xxl,
+  six: Space.huge,
 } as const;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;

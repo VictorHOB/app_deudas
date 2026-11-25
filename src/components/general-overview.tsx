@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { createGeneralPreview, formatMoney, type PreviewScenario } from '@/constants/general-preview';
 import { financialColor, type ReviewColors } from '@/constants/palettes';
+import { InteractivePressable } from './interactive-pressable';
 import { FinancialCard } from './financial-card';
-import { FontSize, surfaceBorder } from '@/constants/visual-tokens';
+import { Border, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 
 type Zone = 'obligaciones' | 'dinero' | 'terceros';
-export function GeneralOverview({ colors, scenario = 'favor' }: { colors: ReviewColors; scenario?: PreviewScenario }) {
+export function GeneralOverview({ colors, scenario }: { colors: ReviewColors; scenario?: PreviewScenario }) {
   const { moneyModes, obligationModes, thirdPartyModes, previewHistory } = createGeneralPreview(scenario);
   const zones = [
     { id: 'obligaciones', title: 'Obligaciones', modes: obligationModes },
@@ -45,7 +46,11 @@ export function GeneralOverview({ colors, scenario = 'favor' }: { colors: Review
 
       <View style={[styles.panel, { backgroundColor: colors.backgroundElement, borderColor: surfaceBorder(colors) }]}>
         <Text style={[styles.heading, { color: colors.text }]}>Resumen · {zone.title}</Text>
-        <Text style={{ color: colors.textSecondary }}>{current.label}</Text>
+        <Text style={[Typography.secondary, { color: colors.textSecondary }]}>{current.label}</Text>
+        <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+          {selected === 'dinero' ? 'Disponible es el dinero real registrado. Condonar una deuda no lo modifica.'
+            : 'Cerrado incluye pagos, cobros y condonaciones. Condonar no es recibir ni entregar dinero.'}
+        </Text>
         <View accessibilityLiveRegion="polite" style={styles.details}>
           {current.details.map((detail) => (
             <View key={detail.label} style={styles.row}>
@@ -63,17 +68,21 @@ export function GeneralOverview({ colors, scenario = 'favor' }: { colors: Review
       <View style={styles.history}>
         <Text style={[styles.heading, { color: colors.text }]}>Últimos movimientos</Text>
         {previewHistory.map((movement) => (
-          <Pressable key={movement.id} accessibilityRole="button" accessibilityLabel={`Ver resumen de ${movement.label}`}
+          <InteractivePressable colors={colors} key={movement.id} accessibilityRole="button" accessibilityLabel={`Ver resumen de ${movement.label}`}
             onPress={() => setSelected(movement.zone as Zone)}
             style={[styles.movement, { borderBottomColor: surfaceBorder(colors) }]}>
             <View style={styles.rowLabel}>
-              <Text style={{ color: colors.text }}>{movement.label}</Text>
+              <Text style={[Typography.body, { color: colors.text }]}>{movement.label}</Text>
               <Text style={[styles.secondary, { color: colors.textSecondary }]}>{movement.detail}</Text>
             </View>
-            <Text style={[styles.value, { color: colors.textSecondary }]}>
-              {movement.amount > 0 ? '+' : ''}{formatMoney(movement.amount)}
-            </Text>
-          </Pressable>
+            <View style={styles.movementAmount}>
+              <Text selectable style={[styles.value, { color: colors.textSecondary }]}>{formatMoney(movement.amount)}</Text>
+              <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+                {movement.cashChange === 0 ? 'Mi dinero: sin cambio'
+                  : `Mi dinero: ${movement.cashChange > 0 ? '+' : '−'}${formatMoney(Math.abs(movement.cashChange))}`}
+              </Text>
+            </View>
+          </InteractivePressable>
         ))}
       </View>
     </View>
@@ -81,20 +90,21 @@ export function GeneralOverview({ colors, scenario = 'favor' }: { colors: Review
 }
 
 const styles = StyleSheet.create({
-  layout: { width: '100%', gap: 24 },
-  cardRows: { width: '100%', gap: 12 },
-  cards: { width: '100%', flexDirection: 'row', gap: 16, alignItems: 'stretch' },
-  mobileRow: { gap: 12 },
+  layout: { width: '100%', gap: Space.md },
+  cardRows: { width: '100%', gap: Space.sm },
+  cards: { width: '100%', flexDirection: 'row', gap: Space.md, alignItems: 'stretch' },
+  mobileRow: { gap: Space.sm },
   cardSlot: { flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0 },
-  panel: { padding: 16, borderWidth: 1, borderRadius: 16, gap: 8 },
-  heading: { fontSize: FontSize.section, fontWeight: '600' },
-  details: { gap: 12, marginTop: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
+  panel: { padding: Space.md, borderWidth: Border.regular, borderRadius: Radius.surface, gap: Space.sm },
+  heading: { ...Typography.section },
+  details: { gap: Space.sm, marginTop: Space.xs },
+  row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Space.sm },
   rowLabel: { flex: 1, minWidth: 140 },
-  value: { fontSize: 15, fontVariant: ['tabular-nums'] },
-  total: { fontSize: 24, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  result: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderTopWidth: 1, paddingTop: 16 },
-  history: { gap: 8 },
-  movement: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 16, borderBottomWidth: 1 },
-  secondary: { fontSize: 13, marginTop: 6 },
+  value: { ...Typography.value },
+  total: { ...Typography.result },
+  result: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Space.sm, borderTopWidth: Border.regular, paddingTop: Space.md },
+  history: { gap: Space.xs },
+  movement: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Space.sm, paddingVertical: Space.md, borderBottomWidth: StyleSheet.hairlineWidth },
+  movementAmount: { alignItems: 'flex-end', gap: Space.xxs },
+  secondary: { ...Typography.label, marginTop: Space.xxs },
 });

@@ -1,6 +1,6 @@
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { ReviewColors } from '@/constants/palettes';
-import { FontSize } from '@/constants/visual-tokens';
+import { Space, Typography } from '@/constants/visual-tokens';
 import { ThemeSwitch } from './theme-switch';
 
 export function ScreenHeading({ title, subtitle, colors }: { title: string; subtitle: string; colors: ReviewColors }) {
@@ -16,8 +16,8 @@ export function ScreenHeading({ title, subtitle, colors }: { title: string; subt
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  copy: { flex: 1, minWidth: 0, gap: 4 },
-  title: { fontSize: FontSize.screen, fontWeight: '600', flexShrink: 1 },
-  subtitle: { fontSize: FontSize.label, lineHeight: 18 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: Space.sm },
+  copy: { flex: 1, minWidth: 0, gap: Space.xxs },
+  title: { ...Typography.screen, flexShrink: 1 },
+  subtitle: Typography.label,
 });
