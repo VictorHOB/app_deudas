@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { sessionId, useFinanceSession } from '@/contexts/finance-session';
-import { debtTotals, financeTotals, offsetPlan, parseMoney, personTotals, type FinanceAction } from '@/domain/finance';
+import { allocateInOrder, debtTotals, financeTotals, openDebtsFor, parseMoney, personTotals, type Direction, type FinanceAction } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, Surface, ui, useFinanceColors } from './finance-ui';
@@ -152,51 +152,145 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
 }
 
 // ───────────── Compensar ─────────────
-/** Cruza lo que una persona te debe con lo que le debes, sin mover dinero. */
+/** Lista de deudas que se tocan en orden: el número indica en qué orden se saldan. */
+function OrderPicker({ label, direction, personId, order, onChange, allocated }: {
+  label: string; direction: Direction; personId: string; order: string[]; onChange: (order: string[]) => void; allocated: Map<string, number>;
+}) {
+  const { state } = useFinanceSession();
+  const debts = openDebtsFor(state, personId, direction);
+  return <View style={{ gap: Space.xs }}>
+    <Copy variant="label" tone="textSecondary">{label}</Copy>
+    {debts.map(debt => {
+      const position = order.indexOf(debt.id);
+      const pending = debtTotals(state, debt.id).pending;
+      const part = allocated.get(debt.id) ?? 0;
+      return <View key={debt.id} style={{ gap: Space.hair }}>
+        <Chip label={`${position >= 0 ? `${position + 1}º · ` : ''}${debt.title} · ${formatMoney(pending)}`} selected={position >= 0}
+          onPress={() => onChange(position >= 0 ? order.filter(id => id !== debt.id) : [...order, debt.id])} />
+        {position >= 0 && <Copy variant="label" tone={part === 0 ? 'danger' : 'textSecondary'}>
+          {part === 0 ? 'No alcanza: no se toca' : part === pending ? `Se salda completa (−${formatMoney(part)})` : `−${formatMoney(part)} · queda ${formatMoney(pending - part)}`}</Copy>}
+      </View>;
+    })}
+  </View>;
+}
+
+/**
+ * Cruza lo que una persona te debe con lo que le debes, sin mover dinero.
+ * Se compensa lo menor de las dos sumas elegidas; dentro de cada lado, en el orden en que tocas las deudas.
+ */
 export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; onCancel: () => void; onSaved: Saved }) {
   const { state } = useFinanceSession();
   const colors = useFinanceColors();
   const { run, error, saving } = useSubmit(onSaved);
   const person = state.people.find(item => item.id === personId);
   const totals = personTotals(state, personId);
-  const limit = offsetPlan(state, personId, 0).max;
-  const [amount, setAmount] = useState(asInput(limit));
+  const [receivableOrder, setReceivableOrder] = useState(() => openDebtsFor(state, personId, 'receivable').map(debt => debt.id));
+  const [payableOrder, setPayableOrder] = useState(() => openDebtsFor(state, personId, 'payable').map(debt => debt.id));
   const [title, setTitle] = useState('Compensación');
   const [detail, setDetail] = useState('');
   const [date, setDate] = useState(today);
-  const cents = centsOrZero(amount);
-  const plan = offsetPlan(state, personId, cents);
-  const titleOf = (debtId: string) => state.debts.find(debt => debt.id === debtId)?.title ?? 'Deuda';
+  const sum = (ids: string[]) => ids.reduce((total, id) => total + debtTotals(state, id).pending, 0);
+  const amount = Math.min(sum(receivableOrder), sum(payableOrder));
+  const receivable = allocateInOrder(state, receivableOrder, amount).allocations;
+  const payable = allocateInOrder(state, payableOrder, amount).allocations;
+  const allocated = new Map([...receivable, ...payable].map(item => [item.debtId, item.amount]));
 
   if (!person) return <Surface><Copy>No se encuentra la persona.</Copy></Surface>;
-  if (limit === 0) return <Surface>
+  if (totals.receivable === 0 || totals.payable === 0) return <Surface>
     <Copy>Para compensar, {person.name} tiene que deberte algo y tú deberle algo. Ahora mismo solo hay deudas en un sentido.</Copy>
     <ActionButton label="Volver" onPress={onCancel} />
   </Surface>;
 
   return <Surface>
-    <Copy variant="secondary">{person.name} te debe {formatMoney(totals.receivable)} y tú le debes {formatMoney(totals.payable)}.</Copy>
-    <Input label="Importe a compensar (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
-    <LinkButton label={`Todo lo posible: ${formatMoney(limit)}`} onPress={() => setAmount(asInput(limit))} />
-    {cents > 0 && cents <= limit && <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
-      <Copy variant="label" tone="textSecondary">SE SALDA · PRIMERO LO MÁS ANTIGUO</Copy>
-      {plan.payable.map(item => <Copy key={item.debtId} variant="secondary">Le debes · {titleOf(item.debtId)}: −{formatMoney(item.amount)}{item.amount === debtTotals(state, item.debtId).pending ? ' · saldada' : ''}</Copy>)}
-      {plan.receivable.map(item => <Copy key={item.debtId} variant="secondary">Te debe · {titleOf(item.debtId)}: −{formatMoney(item.amount)}{item.amount === debtTotals(state, item.debtId).pending ? ' · saldada' : ''}</Copy>)}
-    </View>}
+    <View style={[ui.row, { justifyContent: 'space-between' }]}>
+      <Copy variant="secondary">{person.name} te debe {formatMoney(totals.receivable)} y tú le debes {formatMoney(totals.payable)}.</Copy>
+      <Help>Toca las deudas en el orden en que quieres saldarlas (1º, 2º…). Se compensa lo menor de los dos lados: las primeras se saldan completas y la última recibe lo que sobra. Tocar otra vez una deuda la quita.</Help>
+    </View>
+    <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
+      <OrderPicker label="LE DEBES" direction="payable" personId={personId} order={payableOrder} onChange={setPayableOrder} allocated={allocated} />
+    </View>
+    <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
+      <OrderPicker label="TE DEBE" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
+    </View>
+    <Copy variant="cardTitle">Se compensa: {formatMoney(amount)}</Copy>
     <Input label="Título" value={title} onChangeText={setTitle} />
     <DateField label="Fecha" value={date} onChange={setDate} />
-    <DetailField value={detail} onChange={setDetail} label="Detalle (opcional)" />
-    {cents > 0 && <Preview>
+    <DetailField value={detail} onChange={setDetail} />
+    {amount > 0 && <Preview>
       <Copy tone="textSecondary">Mi dinero: sin cambio</Copy>
-      {cents > limit ? <Copy tone="danger">Como máximo puedes compensar {formatMoney(limit)}.</Copy> : <>
-        <Copy>Te deberá: {formatMoney(totals.receivable - cents)}</Copy>
-        <Copy>Le deberás: {formatMoney(totals.payable - cents)}</Copy>
-      </>}
+      <Copy>Te deberá: {formatMoney(totals.receivable - amount)}</Copy>
+      <Copy>Le deberás: {formatMoney(totals.payable - amount)}</Copy>
     </Preview>}
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
-      if (cents <= 0) throw new Error('Escribe el importe a compensar.');
-      return { type: 'offset', id, personId, amount: cents, title, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
+      if (amount <= 0) throw new Error('Elige al menos una deuda de cada lado.');
+      return { type: 'offset', id, personId, receivable: receivable.filter(item => item.amount > 0), payable: payable.filter(item => item.amount > 0),
+        title, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
     }, 'Compensación guardada.', true)} />
+  </Surface>;
+}
+
+// ───────────── Ajustar saldo ─────────────
+/** Escribe cuánto tienes de verdad: la diferencia se registra sola (gastos no registrados o ingreso). */
+export function AdjustForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: Saved }) {
+  const { state } = useFinanceSession();
+  const { run, error, saving } = useSubmit(onSaved);
+  const current = financeTotals(state).current;
+  const [real, setReal] = useState('');
+  const [title, setTitle] = useState('');
+  const [detail, setDetail] = useState('');
+  const [date, setDate] = useState(today);
+  const target = real.trim() === '0' ? 0 : centsOrZero(real);
+  const typed = real.trim() !== '' && (target > 0 || real.trim() === '0');
+  const diff = typed ? target - current : 0;
+  const shownTitle = title || (diff < 0 ? 'Gastos no registrados' : 'Ajuste de saldo');
+  return <Surface>
+    <Copy variant="secondary">Según la app, Mi dinero es {formatMoney(current)}. Escribe lo que tienes de verdad y la diferencia se registra sola, sin anotar cada gasto.</Copy>
+    <Input label="Dinero real hoy (USD)" value={real} onChangeText={setReal} keyboardType="decimal-pad" placeholder="0,00" />
+    {typed && diff !== 0 && <>
+      <Input label="Título" value={shownTitle} onChangeText={setTitle} />
+      <DateField label="Fecha" value={date} onChange={setDate} />
+      <DetailField value={detail} onChange={setDetail} />
+    </>}
+    {typed && <Preview>
+      {diff === 0 ? <Copy tone="textSecondary">Coincide: no hay nada que ajustar.</Copy>
+        : <Copy tone={diff > 0 ? 'income' : 'expense'}>{diff < 0 ? 'Gasto' : 'Ingreso'} de {formatMoney(Math.abs(diff))} · Mi dinero: {formatMoney(current)} → {formatMoney(target)}</Copy>}
+    </Preview>}
+    <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
+      if (!typed) throw new Error('Escribe cuánto dinero tienes de verdad.');
+      if (diff === 0) throw new Error('Coincide con Mi dinero: no hay nada que ajustar.');
+      return { type: 'record', id, kind: diff < 0 ? 'expense' : 'income', title: shownTitle, detail, amount: Math.abs(diff),
+        origin: 'previous', mandatory: false, effectiveDate: date, recordedAt: new Date().toISOString() };
+    }, 'Saldo ajustado.', true)} />
+  </Surface>;
+}
+
+// ───────────── Editar movimiento de Mi dinero ─────────────
+const moneyNames = { initial: 'saldo inicial', income: 'ingreso', expense: 'gasto' } as const;
+export function EditMoneyForm({ operationId, onCancel, onSaved }: { operationId: string; onCancel: () => void; onSaved: Saved }) {
+  const { state } = useFinanceSession();
+  const { run, error, saving } = useSubmit(onSaved);
+  const op = state.operations.find(item => item.id === operationId);
+  const [title, setTitle] = useState(op?.title ?? '');
+  const [amount, setAmount] = useState(asInput(op?.amount ?? 0));
+  const [date, setDate] = useState(op?.effectiveDate ?? today());
+  const [detail, setDetail] = useState(op?.detail ?? '');
+  const [reason, setReason] = useState('');
+  if (!op || !(op.kind === 'initial' || op.kind === 'income' || op.kind === 'expense')) return <Surface><Copy>Este movimiento no se puede editar aquí.</Copy></Surface>;
+  const cents = centsOrZero(amount);
+  const delta = (op.kind === 'expense' ? -1 : 1) * (cents - op.amount);
+  return <Surface>
+    <Copy variant="secondary" tone="textSecondary">Editando un {moneyNames[op.kind]}.</Copy>
+    <Input label="Título" value={title} onChangeText={setTitle} />
+    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
+    <DateField label="Fecha" value={date} onChange={setDate} />
+    <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
+    <DetailField value={reason} onChange={setReason} label="Motivo del cambio (opcional)" />
+    {cents > 0 && cents !== op.amount && <Preview>
+      <Copy tone={delta > 0 ? 'income' : 'expense'}>Mi dinero: {delta > 0 ? '+' : '−'}{formatMoney(Math.abs(delta))} → {formatMoney(financeTotals(state).current + delta)}</Copy>
+    </Preview>}
+    <Copy variant="secondary" tone="textSecondary">El historial guarda lo que cambias (antes → después).</Copy>
+    <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => ({ type: 'editMoney', id, operationId: op.id, title, detail,
+      amount: parseMoney(amount), effectiveDate: date, reason, recordedAt: new Date().toISOString() }), 'Movimiento actualizado.', false)} />
   </Surface>;
 }
 

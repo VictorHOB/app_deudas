@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
-import { applyFinanceAction, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
+import { allocateInOrder, applyFinanceAction, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
 function test(name: string, run: () => void) {
@@ -256,7 +256,8 @@ test('Chato: compensar 27 cruza lo que le debo con lo que me debe; queda 19,21 a
     record({ kind: 'receivable', amount: 1200, personId: chato, title: 'Mtg cubo foil', effectiveDate: '2026-11-04' }),
     record({ kind: 'payable', amount: 300, personId: chato, title: 'Envio', effectiveDate: '2026-11-05' }));
   assert.equal(offsetPlan(s, chato, 0).max, 2700);
-  const action: FinanceAction = { type: 'offset', id: id(), personId: chato, amount: 2700, title: 'Compensación', detail: '', effectiveDate: '2026-11-25', recordedAt: at };
+  const plan = offsetPlan(s, chato, 2700);
+  const action: FinanceAction = { type: 'offset', id: id(), personId: chato, receivable: plan.receivable, payable: plan.payable, title: 'Compensación', detail: '', effectiveDate: '2026-11-25', recordedAt: at };
   const after = apply(s, action);
   const totals = financeTotals(after);
   assert.equal(totals.receivable, 1921);
@@ -265,7 +266,7 @@ test('Chato: compensar 27 cruza lo que le debo con lo que me debe; queda 19,21 a
   assert.equal(debtTotals(after, debtOf(after, 'Temu noviembre')).pending, 0);
   assert.equal(debtTotals(after, debtOf(after, 'Mtg quito')).pending, 721);
   assert.ok(after.operations.filter(op => op.commandId === action.id).every(op => op.kind === 'settle' && op.cash === 0));
-  assert.throws(() => apply(s, { ...action, id: id(), amount: 2701 }), /Como máximo/);
+  assert.throws(() => apply(s, { ...action, id: id(), payable: [{ debtId: debtOf(s, 'Envio'), amount: 300 }] }), /sumar lo mismo/);
   const undone = apply(after, voidOp(after.operations[after.operations.length - 1].id));
   assert.equal(financeTotals(undone).payable, 2700);
 });
@@ -325,6 +326,33 @@ test('Editar un histórico ya saldado mantiene su cierre al mismo importe', () =
   const after = apply(s, { type: 'editDebt', id: id(), debtId: lastDebt(s), title: 'Temu', detail: '', amount: 2000, effectiveDate: '2026-10-15', reason: 'Monto real', recordedAt: at });
   assert.equal(debtTotals(after, lastDebt(s)).pending, 0);
   assert.equal(debtTotals(after, lastDebt(s)).total, 2000);
+});
+
+test('Orden elegido: 10, 12, 15 y cobro de 25 → según el orden en que se tocan', () => {
+  const s = apply(empty(), person('Ana'),
+    record({ kind: 'receivable', amount: 1000, personId: 'person-ana', title: 'Diez' }),
+    record({ kind: 'receivable', amount: 1200, personId: 'person-ana', title: 'Doce' }),
+    record({ kind: 'receivable', amount: 1500, personId: 'person-ana', title: 'Quince' }));
+  const [d10, d12, d15] = ['Diez', 'Doce', 'Quince'].map(title => debtOf(s, title));
+  const pay = (order: string[]) => apply(s, { type: 'payment', id: id(), personId: 'person-ana', direction: 'receivable', title: 'Cobro', detail: '',
+    allocations: allocateInOrder(s, order, 2500).allocations.filter(item => item.amount > 0), effectiveDate: '2026-11-25', recordedAt: at });
+  const left = (state: FinanceState) => [d10, d12, d15].map(debt => debtTotals(state, debt).pending);
+  assert.deepEqual(left(pay([d15, d10])), [0, 1200, 0]);
+  assert.deepEqual(left(pay([d15, d12])), [1000, 200, 0]);
+  assert.deepEqual(left(pay([d12, d15])), [1000, 0, 200]);
+});
+
+test('Editar movimiento de Mi dinero: saldo inicial 522,94 → 500; gasto cambia de signo correctamente', () => {
+  const s = apply(empty(), record({ kind: 'initial', amount: 52294, title: 'Pichincha' }), record({ kind: 'expense', amount: 500, title: 'Almuerzo' }));
+  const initial = s.operations[0].id;
+  const action: FinanceAction = { type: 'editMoney', id: id(), operationId: initial, title: 'Pichincha', detail: '', amount: 50000, effectiveDate: '2026-11-01', reason: 'Saldo real', recordedAt: at };
+  const after = apply(s, action);
+  assert.equal(financeTotals(after).current, 50000 - 500);
+  assert.equal(after.operations[0].revisions?.length, 1);
+  assert.deepEqual(planTransition(s, after, action, at).map(w => w.type), ['operationAmount', 'revision', 'command']);
+  const lunch = apply(s, { ...action, id: id(), operationId: s.operations[1].id, title: 'Almuerzo', amount: 800 });
+  assert.equal(financeTotals(lunch).current, 52294 - 800);
+  assert.throws(() => apply(empty(), person('Ana'), record({ kind: 'receivable', amount: 100, personId: 'person-ana' }), { ...action, id: id(), operationId: 'x' }), /No se encuentra/);
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);

@@ -78,7 +78,7 @@ export function planTransition(previous: FinanceState, next: FinanceState, actio
     if (operation.voided && !before.voided) updated.push({ type: 'void', id: operation.id, voided: operation.voided });
     if (before.voided && !same(before.voided, operation.voided)) fail(`anulación de ${operation.id} modificada`);
     if (before.title !== operation.title || before.detail !== operation.detail || before.effectiveDate !== operation.effectiveDate) {
-      if (action.type !== 'editDebt') fail(`movimiento ${operation.id} editado fuera de «Editar deuda»`);
+      if (action.type !== 'editDebt' && action.type !== 'editMoney') fail(`movimiento ${operation.id} editado fuera de «Editar deuda»`);
       updated.push({ type: 'operationEdit', id: operation.id, title: operation.title, detail: operation.detail, effectiveDate: operation.effectiveDate });
     }
     const { amount: _a, cash: _c, revisions: _r, voided: _v, title: _t, detail: _d, effectiveDate: _e, ...restBefore } = before;

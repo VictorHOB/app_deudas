@@ -30,8 +30,10 @@ export type FinanceAction =
   | { type: 'void'; id: string; operationId: string; reason: string; recordedAt: string }
   /** Un cobro o pago real repartido entre varias deudas de la misma persona y sentido. */
   | (Stamp & { type: 'payment'; personId: string; direction: Direction; title: string; detail: string; allocations: Allocation[]; withCash?: boolean })
-  /** Cruza lo que una persona te debe con lo que le debes, sin mover dinero. Reparte de lo más antiguo a lo más reciente en ambos lados. */
-  | (Stamp & { type: 'offset'; personId: string; amount: number; title: string; detail: string })
+  /** Cruza lo que una persona te debe con lo que le debes, sin mover dinero. Ambos lados deben sumar lo mismo. */
+  | (Stamp & { type: 'offset'; personId: string; receivable: Allocation[]; payable: Allocation[]; title: string; detail: string })
+  /** Edita un movimiento de Mi dinero (saldo inicial, ingreso o gasto). Queda constancia en el historial. */
+  | { type: 'editMoney'; id: string; operationId: string; title: string; detail: string; amount: number; effectiveDate: string; reason: string; recordedAt: string }
   /**
    * Gasto compartido: un total repartido entre varias personas y, opcionalmente, yo.
    * payer 'me': lo pagué yo ahora (sale de Mi dinero); si no, el ID de quien lo pagó (le debo el total menos su propia parte).
@@ -140,6 +142,18 @@ export function suggestAllocation(state: FinanceState, personId: string, directi
   return { allocations, leftover: remaining };
 }
 
+/** Reparte un importe entre deudas en el orden dado: cada una se salda completa hasta que no alcanza; la última recibe lo que sobra. */
+export function allocateInOrder(state: FinanceState, debtIds: string[], total: number) {
+  let remaining = Math.max(0, total);
+  const allocations: Allocation[] = [];
+  for (const debtId of debtIds) {
+    const amount = Math.min(remaining, debtTotals(state, debtId).pending);
+    allocations.push({ debtId, amount });
+    remaining -= amount;
+  }
+  return { allocations, leftover: remaining };
+}
+
 /** Compensación: cuánto se puede cruzar y cómo se reparte en cada lado (primero lo más antiguo). */
 export function offsetPlan(state: FinanceState, personId: string, amount: number) {
   const side = (direction: Direction) => {
@@ -232,21 +246,31 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
     return next;
   }
   if (action.type === 'editDebt') return applyEditDebt(state, next, action);
+  if (action.type === 'editMoney') return applyEditMoney(state, next, action);
   if (action.type === 'offset') {
     ensure(state.people.some(person => person.id === action.personId), 'Selecciona una persona existente.');
     ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (AAAA-MM-DD).');
     ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
     ensure(action.title.trim(), 'Escribe un título o motivo.');
-    ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe a compensar debe ser positivo.');
-    const plan = offsetPlan(state, action.personId, action.amount);
-    ensure(plan.max > 0, 'Para compensar, la persona debe deberte algo y tú deberle algo.');
-    ensure(action.amount <= plan.max, `Como máximo puedes compensar ${plan.max / 100}.`);
-    const push = (side: 'r' | 'p', allocations: Allocation[]) => allocations.forEach((item, index) =>
-      next.operations.push({ id: `op-${action.id}-${side}${index + 1}`, commandId: action.id, debtId: item.debtId, kind: 'settle',
-        title: action.title.trim(), detail: action.detail.trim(), amount: item.amount, cash: 0,
-        effectiveDate: action.effectiveDate, recordedAt: action.recordedAt }));
-    push('r', plan.receivable);
-    push('p', plan.payable);
+    const sides = [['receivable', 'r', action.receivable], ['payable', 'p', action.payable]] as const;
+    const sums = sides.map(([direction, key, allocations]) => {
+      const used = allocations.filter(item => item.amount !== 0);
+      ensure(used.length > 0, 'Elige al menos una deuda de cada lado.');
+      ensure(new Set(used.map(item => item.debtId)).size === used.length, 'Cada deuda puede aparecer una sola vez.');
+      used.forEach((item, index) => {
+        const debt = state.debts.find(entry => entry.id === item.debtId);
+        ensure(debt, 'No se encuentra una de las deudas.');
+        ensure(debt.personId === action.personId && debt.direction === direction, 'Las deudas deben ser de esta persona y del lado correcto.');
+        ensure(!debtVoided(state, debt.id), `La deuda «${debt.title}» está anulada.`);
+        ensure(Number.isSafeInteger(item.amount) && item.amount > 0, 'Cada parte debe ser un importe positivo.');
+        ensure(item.amount <= debtTotals(state, debt.id).pending, `«${debt.title}»: el importe supera lo que falta.`);
+        next.operations.push({ id: `op-${action.id}-${key}${index + 1}`, commandId: action.id, debtId: item.debtId, kind: 'settle',
+          title: action.title.trim(), detail: action.detail.trim(), amount: item.amount, cash: 0,
+          effectiveDate: action.effectiveDate, recordedAt: action.recordedAt });
+      });
+      return used.reduce((sum, item) => sum + item.amount, 0);
+    });
+    ensure(sums[0] === sums[1], 'Lo que se compensa de cada lado debe sumar lo mismo.');
     return next;
   }
   if (action.type === 'shared') {
@@ -408,6 +432,32 @@ function applyEditDebt(state: FinanceState, next: FinanceState, action: Extract<
   });
   next.debts = state.debts.map(item => item.id === debt.id ? { ...item, title, dueDate } : item);
   ensure(debtTotals(next, debt.id).pending >= 0, 'No puedes poner un importe menor que lo ya pagado, cobrado o perdonado.');
+  ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');
+  return next;
+}
+
+const moneyKinds: OperationKind[] = ['initial', 'income', 'expense'];
+function applyEditMoney(state: FinanceState, next: FinanceState, action: Extract<FinanceAction, { type: 'editMoney' }>): FinanceState {
+  const op = state.operations.find(item => item.id === action.operationId);
+  ensure(op, 'No se encuentra el movimiento.');
+  ensure(moneyKinds.includes(op.kind), 'Solo se editan aquí el saldo inicial, los ingresos y los gastos.');
+  ensure(isValid(op), 'Este movimiento está anulado.');
+  ensure(action.title.trim(), 'Escribe un título.');
+  ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo.');
+  ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (AAAA-MM-DD).');
+  ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
+  const title = action.title.trim();
+  const detail = action.detail.trim();
+  const changes = [
+    title !== op.title && `Título: «${op.title}» → «${title}»`,
+    action.effectiveDate !== op.effectiveDate && `Fecha: ${op.effectiveDate} → ${action.effectiveDate}`,
+    detail !== op.detail && 'Detalle actualizado',
+  ].filter((item): item is string => !!item);
+  ensure(changes.length > 0 || action.amount !== op.amount, 'No hay cambios que guardar.');
+  next.operations = state.operations.map(item => item.id !== op.id ? item : { ...item, title, detail, amount: action.amount,
+    effectiveDate: action.effectiveDate, cash: op.kind === 'expense' ? -action.amount : action.amount,
+    revisions: [...(item.revisions ?? []), { before: item.amount, after: action.amount, title: 'Edición',
+      detail: [...changes, action.reason.trim()].filter(Boolean).join('. '), recordedAt: action.recordedAt }] });
   ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');
   return next;
 }

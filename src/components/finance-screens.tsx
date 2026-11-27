@@ -14,7 +14,7 @@ import { formatDay, formatLocalStamp, formatMoney } from '@/domain/format';
 import { Border, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
 import { FinanceForm, type FormTarget } from './finance-form';
-import { EditDebtForm, OffsetForm } from './finance-forms-extra';
+import { AdjustForm, EditDebtForm, EditMoneyForm, OffsetForm } from './finance-forms-extra';
 import { DebtList, MovementAmount, OperationList, groupOf, kindLabelOf, personNameOf, sharedSummary, signed, sortedOperations } from './finance-lists';
 import { ActionButton, Badge, ButtonGrid, Chip, Copy, ErrorText, Help, InfoSheet, Input, LinkButton, ListRow, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { InteractivePressable } from './interactive-pressable';
@@ -138,6 +138,7 @@ function BackupPanel() {
 function HomeOverview() {
   const { state } = useFinanceSession();
   const colors = useFinanceColors();
+  const universe = useUniverse();
   const all = financeTotals(state);
   const [projections, setProjections] = useState(false);
   const modes = moneyOverview(state);
@@ -153,7 +154,10 @@ function HomeOverview() {
         <Metric label="Debo" amount={all.payable} tone="expense" />
       </View>
       {all.mandatory > 0 && <Copy variant="label" tone="expense">De lo que debo, {formatMoney(all.mandatory)} es obligatorio.</Copy>}
-      <LinkButton label="Ver proyecciones" onPress={() => setProjections(true)} />
+      <View style={[ui.row, { justifyContent: 'space-between' }]}>
+        <LinkButton label="Ver proyecciones" onPress={() => setProjections(true)} />
+        <LinkButton label="Ajustar saldo" onPress={() => universe.openForm({ kind: 'adjust' })} />
+      </View>
     </View>
     <InfoSheet visible={projections} title="Proyecciones de Mi dinero" onClose={() => setProjections(false)}>
       <Copy variant="secondary" tone="textSecondary">Estimaciones: qué pasaría si cobras o pagas lo pendiente. No registran nada.</Copy>
@@ -386,6 +390,8 @@ export function OperationScreen() {
       </View>)}
 
       {!operation.voided && mode === 'idle' && <>
+        {(operation.kind === 'initial' || operation.kind === 'income' || operation.kind === 'expense') &&
+          <ActionButton label="Editar movimiento" onPress={() => universe.openForm({ kind: 'editMoney', operationId: operation.id })} />}
         <ActionButton label="Anular este movimiento" variant="danger" onPress={() => { setMode('void'); setError(''); }} />
         <Help label="¿Cuándo anular?">Anular es para registros equivocados: dejan de contar en los saldos. Después podrás eliminarlos definitivamente. Si de verdad te devolvieron dinero, registra un movimiento nuevo.</Help>
       </>}
@@ -427,13 +433,13 @@ export function OperationScreen() {
 
 // ───────────── Formularios ─────────────
 export function RecordScreen() {
-  const params = useLocalSearchParams<{ kind?: string; personId?: string; debtId?: string }>();
+  const params = useLocalSearchParams<{ kind?: string; personId?: string; debtId?: string; operationId?: string }>();
   const { notify } = useFinanceSession();
   const universe = useUniverse();
-  const target = { kind: (param(params.kind) || 'record') as FormTarget['kind'], personId: param(params.personId) || undefined, debtId: param(params.debtId) || undefined };
+  const target = { kind: (param(params.kind) || 'record') as FormTarget['kind'], personId: param(params.personId) || undefined, debtId: param(params.debtId) || undefined, operationId: param(params.operationId) || undefined };
   const title = target.kind === 'person' ? 'Nueva persona' : target.kind === 'editPerson' ? 'Editar persona' : target.kind === 'settle' ? 'Registrar cobro o pago' : target.kind === 'increase' ? 'Ampliar deuda'
     : target.kind === 'forgive' ? 'Perdonar parte' : target.kind === 'correct' ? 'Corregir importe' : target.kind === 'reopen' ? 'Reabrir deuda'
-    : target.kind === 'offset' ? 'Compensar' : target.kind === 'editDebt' ? 'Editar deuda' : 'Nuevo movimiento';
+    : target.kind === 'offset' ? 'Compensar' : target.kind === 'editDebt' ? 'Editar deuda' : target.kind === 'adjust' ? 'Ajustar saldo' : target.kind === 'editMoney' ? 'Editar movimiento' : 'Nuevo movimiento';
   const saved = (message: string, createdPersonId?: string, undo?: string) => {
     notify(message, undo);
     // Persona nueva: se sustituye el formulario por su ficha (Atrás vuelve a donde estabas).
@@ -442,6 +448,10 @@ export function RecordScreen() {
   };
   if (target.kind === 'offset' && target.personId) return <ScreenFrame title={title} back="Cancelar">
     <OffsetForm personId={target.personId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
+  if (target.kind === 'adjust') return <ScreenFrame title={title} back="Cancelar">
+    <AdjustForm onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
+  if (target.kind === 'editMoney' && target.operationId) return <ScreenFrame title={title} back="Cancelar">
+    <EditMoneyForm operationId={target.operationId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
   if (target.kind === 'editDebt' && target.debtId) return <ScreenFrame title={title} back="Cancelar">
     <EditDebtForm debtId={target.debtId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
   return <ScreenFrame title={title} back="Cancelar">

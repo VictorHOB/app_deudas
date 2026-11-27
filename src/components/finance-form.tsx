@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useFinanceSession, sessionId } from '@/contexts/finance-session';
-import { debtTotals, financeTotals, openDebtsFor, parseMoney, suggestAllocation, type Direction, type FinanceAction, type Origin } from '@/domain/finance';
+import { allocateInOrder, debtTotals, financeTotals, openDebtsFor, parseMoney, suggestAllocation, type Direction, type FinanceAction, type Origin } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
@@ -9,8 +9,8 @@ import { DateField } from './date-field';
 import { SharedExpenseForm } from './finance-forms-extra';
 
 export type FormTarget = {
-  kind: 'person' | 'editPerson' | 'record' | 'debt' | 'payment-in' | 'payment-out' | 'shared' | 'settle' | 'increase' | 'forgive' | 'correct' | 'reopen' | 'offset' | 'editDebt';
-  personId?: string; debtId?: string;
+  kind: 'person' | 'editPerson' | 'record' | 'debt' | 'payment-in' | 'payment-out' | 'shared' | 'settle' | 'increase' | 'forgive' | 'correct' | 'reopen' | 'offset' | 'editDebt' | 'adjust' | 'editMoney';
+  personId?: string; debtId?: string; operationId?: string;
 };
 type RecordType = 'money' | 'debt' | 'payment' | 'shared';
 type MoneyKind = 'income' | 'expense' | 'initial';
@@ -54,6 +54,8 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
   // Reparto del pago: importes por deuda; manual = el usuario editó alguno.
   const [split, setSplit] = useState<Record<string, string>>({});
   const [manualSplit, setManualSplit] = useState(false);
+  // Orden elegido tocando las deudas: se saldan en ese orden; la última recibe lo que sobra.
+  const [order, setOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
@@ -65,14 +67,16 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
   const paymentDebts = type === 'payment' && personId ? openDebtsFor(state, personId, direction) : [];
   const owed = paymentDebts.reduce((sum, item) => sum + debtTotals(state, item.id).pending, 0);
   const suggestion = type === 'payment' && personId ? suggestAllocation(state, personId, direction, cents, `${titleEdited ? title : ''} ${detail}`) : { allocations: [], leftover: 0 };
-  const allocation = paymentDebts.map(item => ({ debtId: item.id, amount: manualSplit ? centsOrZero(split[item.id] ?? '') : suggestion.allocations.find(entry => entry.debtId === item.id)?.amount ?? 0 }));
+  const ordered = order.length ? allocateInOrder(state, order.filter(id => paymentDebts.some(item => item.id === id)), cents).allocations : null;
+  const allocation = paymentDebts.map(item => ({ debtId: item.id, amount: manualSplit ? centsOrZero(split[item.id] ?? '')
+    : (ordered ?? suggestion.allocations).find(entry => entry.debtId === item.id)?.amount ?? 0 }));
   const allocated = allocation.reduce((sum, item) => sum + item.amount, 0);
   const personName = state.people.find(person => person.id === personId)?.name ?? '';
   const defaultTitle = type === 'payment' && personName ? (direction === 'receivable' ? `Cobro de ${personName}` : `Pago a ${personName}`) : '';
   const effectiveTitle = isRecord && type === 'payment' && !titleEdited ? defaultTitle : title;
 
   function chooseType(next: RecordType) {
-    setType(next); setError(''); setManualSplit(false);
+    setType(next); setError(''); setManualSplit(false); setOrder([]);
     if (next === 'payment' && personId && openDebtsFor(state, personId, direction).length === 0) setPersonId(target.personId ?? '');
   }
 
@@ -169,15 +173,15 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
           <Chip label="Saldo inicial" selected={moneyKind === 'initial'} onPress={() => setMoneyKind('initial')} />
         </ButtonGrid>}
         {type !== 'money' && <ButtonGrid columns={2}>
-          <Chip label={type === 'debt' ? 'Me deben' : 'Me pagaron'} selected={direction === 'receivable'} onPress={() => { setDirection('receivable'); setManualSplit(false); }} />
-          <Chip label={type === 'debt' ? 'Debo' : 'Pagué'} selected={direction === 'payable'} onPress={() => { setDirection('payable'); setManualSplit(false); }} />
+          <Chip label={type === 'debt' ? 'Me deben' : 'Me pagaron'} selected={direction === 'receivable'} onPress={() => { setDirection('receivable'); setManualSplit(false); setOrder([]); }} />
+          <Chip label={type === 'debt' ? 'Debo' : 'Pagué'} selected={direction === 'payable'} onPress={() => { setDirection('payable'); setManualSplit(false); setOrder([]); }} />
         </ButtonGrid>}
 
         {type === 'payment' ? (() => {
           const candidates = payablePeople(direction);
           return candidates.length === 0
             ? <Copy tone="textSecondary">No hay deudas abiertas {direction === 'receivable' ? 'de nadie contigo' : 'tuyas con nadie'}.</Copy>
-            : <Select label="Persona" value={candidates.some(person => person.id === personId) ? personId : ''} onChange={value => { setPersonId(value); setManualSplit(false); }}
+            : <Select label="Persona" value={candidates.some(person => person.id === personId) ? personId : ''} onChange={value => { setPersonId(value); setManualSplit(false); setOrder([]); }}
               options={[{ value: '', label: 'Elige una persona' }, ...candidates.map(person => ({ value: person.id, label: person.name }))]} />;
         })() : <>
           {newPerson ? <Input label="Nombre de la nueva persona" value={name} onChangeText={setName} autoCapitalize="words" />
@@ -198,8 +202,14 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
       {isRecord && type === 'payment' && paymentDebts.length > 0 && <View style={[styles.preview, { borderColor: surfaceBorder(colors) }]}>
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
           <Copy variant="label" tone="textSecondary">REPARTO ENTRE SUS DEUDAS</Copy>
-          {manualSplit && <LinkButton label="Repartir automáticamente" onPress={() => setManualSplit(false)} />}
+          {(manualSplit || order.length > 0) && <LinkButton label="Repartir automáticamente" onPress={() => { setManualSplit(false); setOrder([]); }} />}
         </View>
+        <Copy variant="label" tone="textSecondary">Toca las deudas en el orden en que se pagan (opcional):</Copy>
+        <ButtonGrid columns={2}>{paymentDebts.map(item => {
+          const position = order.indexOf(item.id);
+          return <Chip key={item.id} label={`${position >= 0 ? `${position + 1}º · ` : ''}${item.title}`} selected={position >= 0}
+            onPress={() => { setManualSplit(false); setOrder(list => position >= 0 ? list.filter(id => id !== item.id) : [...list, item.id]); }} />;
+        })}</ButtonGrid>
         {paymentDebts.map(item => {
           const pending = debtTotals(state, item.id).pending;
           const value = allocation.find(entry => entry.debtId === item.id)?.amount ?? 0;
@@ -209,7 +219,7 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
               onChangeText={text => { setSplit({ ...Object.fromEntries(allocation.map(entry => [entry.debtId, asInput(entry.amount)])), [item.id]: text }); setManualSplit(true); }} /></View>
           </View>;
         })}
-        <Copy variant="secondary" tone={allocated === cents ? 'textSecondary' : 'danger'}>Repartido {formatMoney(allocated)} de {formatMoney(cents)}{!manualSplit ? ' · primero la deuda que nombres en el título o detalle, luego las más antiguas' : ''}</Copy>
+        <Copy variant="secondary" tone={allocated === cents ? 'textSecondary' : 'danger'}>Repartido {formatMoney(allocated)} de {formatMoney(cents)}{manualSplit ? '' : order.length ? ' · en el orden que elegiste' : ' · primero la deuda que nombres en el título o detalle, luego las más antiguas'}</Copy>
       </View>}
 
       {(target.kind === 'settle' || (isRecord && type === 'payment')) && <>
