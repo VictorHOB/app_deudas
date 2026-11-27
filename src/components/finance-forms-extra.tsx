@@ -105,7 +105,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
 
   return <Surface>
     {header}
-    <Input label="Título" value={title} onChangeText={setTitle} placeholder="Ej.: Pedido Temu noviembre" />
+    <Input label="Título" value={title} onChangeText={setTitle} placeholder="Ej.: Cena de cumpleaños" />
     <Input label="Total del gasto (USD)" value={total} onChangeText={setTotal} keyboardType="decimal-pad" placeholder="0,00" />
 
     <Copy variant="label" tone="textSecondary">¿QUIÉN PAGÓ?</Copy>
@@ -119,7 +119,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <Copy variant="label" tone="textSecondary">REPARTO</Copy>
-        <Help>Escribe la parte de cada persona. Lo que sobra del total es tu parte. Si quien pagó también tiene parte, añádela: solo le deberás el resto.</Help>
+        <Help>Escribe la parte de cada persona; lo que sobra del total es tu parte. Ejemplo: una cena de $60 que pagaste tú, donde Ana pone $20 y Luis $20: tu parte son los $20 restantes y ellos quedan debiéndote. Si pagó otra persona y ella también comió, añádela con su parte: solo le deberás el resto.</Help>
       </View>
       {rows.map(row => {
         const taken = new Set(rows.filter(other => other.key !== row.key).map(other => other.personId));
@@ -151,7 +151,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
   </Surface>;
 }
 
-// ───────────── Compensar ─────────────
+// ───────────── Cruzar cuentas ─────────────
 /** Lista de deudas que se tocan en orden: el número indica en qué orden se saldan. */
 function OrderPicker({ label, direction, personId, order, onChange, allocated }: {
   label: string; direction: Direction; personId: string; order: string[]; onChange: (order: string[]) => void; allocated: Map<string, number>;
@@ -186,7 +186,7 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
   const totals = personTotals(state, personId);
   const [receivableOrder, setReceivableOrder] = useState(() => openDebtsFor(state, personId, 'receivable').map(debt => debt.id));
   const [payableOrder, setPayableOrder] = useState(() => openDebtsFor(state, personId, 'payable').map(debt => debt.id));
-  const [title, setTitle] = useState('Compensación');
+  const [title, setTitle] = useState('Cruce de cuentas');
   const [detail, setDetail] = useState('');
   const [date, setDate] = useState(today);
   const sum = (ids: string[]) => ids.reduce((total, id) => total + debtTotals(state, id).pending, 0);
@@ -197,14 +197,14 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
 
   if (!person) return <Surface><Copy>No se encuentra la persona.</Copy></Surface>;
   if (totals.receivable === 0 || totals.payable === 0) return <Surface>
-    <Copy>Para compensar, {person.name} tiene que deberte algo y tú deberle algo. Ahora mismo solo hay deudas en un sentido.</Copy>
+    <Copy>Para cruzar cuentas, {person.name} tiene que deberte algo y tú deberle algo. Ahora mismo solo hay deudas en un sentido.</Copy>
     <ActionButton label="Volver" onPress={onCancel} />
   </Surface>;
 
   return <Surface>
     <View style={[ui.row, { justifyContent: 'space-between' }]}>
       <Copy variant="secondary">{person.name} te debe {formatMoney(totals.receivable)} y tú le debes {formatMoney(totals.payable)}.</Copy>
-      <Help>Toca las deudas en el orden en que quieres saldarlas (1º, 2º…). Se compensa lo menor de los dos lados: las primeras se saldan completas y la última recibe lo que sobra. Tocar otra vez una deuda la quita.</Help>
+      <Help>Descuenta lo que te debe de lo que le debes, sin mover dinero. Ejemplo: si Ana te debe $20 y tú le debes $5, al cruzar cuentas tu deuda queda saldada y Ana pasa a deberte $15. Toca las deudas en el orden en que quieres saldarlas (1º, 2º…): las primeras se saldan completas y la última recibe lo que sobra. Toca otra vez una deuda para quitarla.</Help>
     </View>
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
       <OrderPicker label="LE DEBES" direction="payable" personId={personId} order={payableOrder} onChange={setPayableOrder} allocated={allocated} />
@@ -212,7 +212,7 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
       <OrderPicker label="TE DEBE" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
     </View>
-    <Copy variant="cardTitle">Se compensa: {formatMoney(amount)}</Copy>
+    <Copy variant="cardTitle">Se cruza: {formatMoney(amount)}</Copy>
     <Input label="Título" value={title} onChangeText={setTitle} />
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
@@ -225,11 +225,11 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
       if (amount <= 0) throw new Error('Elige al menos una deuda de cada lado.');
       return { type: 'offset', id, personId, receivable: receivable.filter(item => item.amount > 0), payable: payable.filter(item => item.amount > 0),
         title, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
-    }, 'Compensación guardada.', true)} />
+    }, 'Cruce de cuentas guardado.', true)} />
   </Surface>;
 }
 
-// ───────────── Ajustar saldo ─────────────
+// ───────────── Cuadrar con mi saldo real ─────────────
 /** Escribe cuánto tienes de verdad: la diferencia se registra sola (gastos no registrados o ingreso). */
 export function AdjustForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: Saved }) {
   const { state } = useFinanceSession();
@@ -242,9 +242,10 @@ export function AdjustForm({ onCancel, onSaved }: { onCancel: () => void; onSave
   const target = real.trim() === '0' ? 0 : centsOrZero(real);
   const typed = real.trim() !== '' && (target > 0 || real.trim() === '0');
   const diff = typed ? target - current : 0;
-  const shownTitle = title || (diff < 0 ? 'Gastos no registrados' : 'Ajuste de saldo');
+  const shownTitle = title || (diff < 0 ? 'Gastos no registrados' : 'Dinero no registrado');
   return <Surface>
-    <Copy variant="secondary">Según la app, Mi dinero es {formatMoney(current)}. Escribe lo que tienes de verdad y la diferencia se registra sola, sin anotar cada gasto.</Copy>
+    <Copy variant="secondary">Según la app, Mi dinero es {formatMoney(current)}. Escribe lo que tienes de verdad (por ejemplo, lo que dice tu banco más el efectivo). La diferencia se registra sola, así no tienes que anotar cada gasto pequeño.</Copy>
+    <Copy variant="secondary" tone="accent">Consejo: primero corrige o anula los registros equivocados y cuadra al final. Si cuadras antes, esa corrección se contaría dos veces.</Copy>
     <Input label="Dinero real hoy (USD)" value={real} onChangeText={setReal} keyboardType="decimal-pad" placeholder="0,00" />
     {typed && diff !== 0 && <>
       <Input label="Título" value={shownTitle} onChangeText={setTitle} />
@@ -252,15 +253,15 @@ export function AdjustForm({ onCancel, onSaved }: { onCancel: () => void; onSave
       <DetailField value={detail} onChange={setDetail} />
     </>}
     {typed && <Preview>
-      {diff === 0 ? <Copy tone="textSecondary">Coincide: no hay nada que ajustar.</Copy>
+      {diff === 0 ? <Copy tone="textSecondary">Coincide: no hay nada que cuadrar.</Copy>
         : <Copy tone={diff > 0 ? 'income' : 'expense'}>{diff < 0 ? 'Gasto' : 'Ingreso'} de {formatMoney(Math.abs(diff))} · Mi dinero: {formatMoney(current)} → {formatMoney(target)}</Copy>}
     </Preview>}
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
       if (!typed) throw new Error('Escribe cuánto dinero tienes de verdad.');
-      if (diff === 0) throw new Error('Coincide con Mi dinero: no hay nada que ajustar.');
+      if (diff === 0) throw new Error('Coincide con Mi dinero: no hay nada que cuadrar.');
       return { type: 'record', id, kind: diff < 0 ? 'expense' : 'income', title: shownTitle, detail, amount: Math.abs(diff),
         origin: 'previous', mandatory: false, effectiveDate: date, recordedAt: new Date().toISOString() };
-    }, 'Saldo ajustado.', true)} />
+    }, 'Saldo cuadrado.', true)} />
   </Surface>;
 }
 

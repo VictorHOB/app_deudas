@@ -30,7 +30,7 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
 
   // Registro general: tipo (fila 1) y subtipo (fila 2).
   const [type, setType] = useState<RecordType>(target.kind === 'debt' ? 'debt' : target.kind === 'shared' ? 'shared' : target.kind.startsWith('payment') ? 'payment' : 'money');
-  // Cobro o pago: ¿entró o salió dinero ahora? No = en especie (una carta, un objeto) o un pago histórico ya incluido en tu saldo.
+  // Cobro o pago: ¿entró o salió dinero ahora? No = en especie (un objeto, un favor) o un pago histórico ya incluido en tu saldo.
   const [withCash, setWithCash] = useState(true);
   const [moneyKind, setMoneyKind] = useState<MoneyKind>('expense');
   const [direction, setDirection] = useState<Direction>(target.kind === 'payment-out' ? 'payable' : 'receivable');
@@ -72,8 +72,10 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
     : (ordered ?? suggestion.allocations).find(entry => entry.debtId === item.id)?.amount ?? 0 }));
   const allocated = allocation.reduce((sum, item) => sum + item.amount, 0);
   const personName = state.people.find(person => person.id === personId)?.name ?? '';
-  const defaultTitle = type === 'payment' && personName ? (direction === 'receivable' ? `Cobro de ${personName}` : `Pago a ${personName}`) : '';
-  const effectiveTitle = isRecord && type === 'payment' && !titleEdited ? defaultTitle : title;
+  const defaultTitle = type === 'payment' && personName ? `${direction === 'receivable' ? 'Cobro' : 'Pago'}${withCash ? '' : ' sin dinero'} · ${personName}` : '';
+  // En una deuda concreta, el título por defecto también indica si no se movió dinero.
+  const settleTitle = debt ? (debt.direction === 'receivable' ? withCash ? 'Abono recibido' : 'Cobro sin dinero' : withCash ? 'Pago parcial' : 'Pago sin dinero') : '';
+  const effectiveTitle = isRecord && type === 'payment' && !titleEdited ? defaultTitle : target.kind === 'settle' && !titleEdited ? settleTitle : title;
 
   function chooseType(next: RecordType) {
     setType(next); setError(''); setManualSplit(false); setOrder([]);
@@ -229,7 +231,7 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
           <Chip label="No · en especie o histórico" selected={!withCash} onPress={() => setWithCash(false)} />
         </ButtonGrid>
         <Copy variant="secondary" tone="accent">{withCash ? 'La deuda baja y el dinero cuenta en Mi dinero.'
-          : 'La deuda baja sin tocar Mi dinero: se pagó con algo (una carta, un objeto) o fue un pago anterior que ya estaba en tu saldo. Anota qué fue en el detalle.'}</Copy>
+          : 'La deuda baja sin tocar Mi dinero. Por ejemplo: te pagó con un objeto o un favor, o es un pago antiguo que ya estaba incluido en tu saldo. Anota qué fue en el detalle.'}</Copy>
       </>}
       {target.kind !== 'correct' && <DateField label="Fecha" value={date} onChange={setDate} />}
       {showDetail

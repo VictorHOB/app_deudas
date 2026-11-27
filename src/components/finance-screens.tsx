@@ -156,7 +156,7 @@ function HomeOverview() {
       {all.mandatory > 0 && <Copy variant="label" tone="expense">De lo que debo, {formatMoney(all.mandatory)} es obligatorio.</Copy>}
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <LinkButton label="Ver proyecciones" onPress={() => setProjections(true)} />
-        <LinkButton label="Ajustar saldo" onPress={() => universe.openForm({ kind: 'adjust' })} />
+        <LinkButton label="Cuadrar saldo" onPress={() => universe.openForm({ kind: 'adjust' })} />
       </View>
     </View>
     <InfoSheet visible={projections} title="Proyecciones de Mi dinero" onClose={() => setProjections(false)}>
@@ -222,11 +222,11 @@ export function PersonScreen() {
       {hasOpen && <ButtonGrid columns={totals.receivable > 0 && totals.payable > 0 ? 2 : 1}>
         <ActionButton label={totals.receivable > 0 ? 'Registrar cobro' : 'Registrar pago'} primary
           onPress={() => universe.openForm({ kind: totals.receivable > 0 ? 'payment-in' : 'payment-out', personId: person.id })} />
-        {totals.receivable > 0 && totals.payable > 0 && <ActionButton label="Compensar" onPress={() => universe.openForm({ kind: 'offset', personId: person.id })} />}
+        {totals.receivable > 0 && totals.payable > 0 && <ActionButton label="Cruzar cuentas" onPress={() => universe.openForm({ kind: 'offset', personId: person.id })} />}
       </ButtonGrid>}
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <LinkButton label="Editar persona" onPress={() => universe.openForm({ kind: 'editPerson', personId: person.id })} />
-        <Help>Lo que te debe y lo que le debes se muestran por separado. «Compensar» cruza ambos lados sin mover dinero (por ejemplo, cartas por deudas) y deja solo el restante. Un cobro o pago puede repartirse entre varias deudas.</Help>
+        <Help>Lo que te debe y lo que le debes se muestran por separado. «Cruzar cuentas» descuenta uno del otro sin mover dinero: si te debe $20 y le debes $5, queda debiéndote $15. Un cobro o pago puede repartirse entre varias deudas.</Help>
       </View>
     </Surface>
     <Surface><Copy variant="section">Deudas</Copy><DebtList debts={linked} hidePerson /></Surface>
@@ -345,7 +345,7 @@ export function OperationScreen() {
   const shared = group.kind === 'shared' ? sharedSummary(state, parts) : undefined;
   const groupTotal = !grouped || groupCash !== 0 ? undefined : shared ? shared.headline
     : parts.filter(item => group.kind === 'payment' || state.debts.find(debt => debt.id === item.debtId)?.direction === 'receivable').reduce((sum, item) => sum + item.amount, 0);
-  const groupName = group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? `${personNameOf(state, operation)} · Compensación` : `${personNameOf(state, operation)} · ${kindLabelOf(state, operation)}`;
+  const groupName = group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? `${personNameOf(state, operation)} · Cruce de cuentas` : `${personNameOf(state, operation)} · ${kindLabelOf(state, operation)}`;
   const cash = voidSet.reduce((sum, op) => sum + op.cash, 0);
   const all = financeTotals(state);
   const scope = purgeScope(state, [operation.id]);
@@ -361,7 +361,7 @@ export function OperationScreen() {
         {shared.owedToMe > 0 && <Copy variant="secondary">Cobrado {formatMoney(shared.collected)} de {formatMoney(shared.owedToMe)} · Falta {formatMoney(shared.owedToMe - shared.collected)}</Copy>}
       </View>}
       {grouped && <View style={{ gap: Space.xs }}>
-        <Copy variant="label" tone="textSecondary">{group.kind === 'shared' ? 'PARTES' : group.kind === 'offset' ? `SE COMPENSÓ EN ${parts.length} DEUDAS` : `REPARTIDO EN ${parts.length} DEUDAS`}</Copy>
+        <Copy variant="label" tone="textSecondary">{group.kind === 'shared' ? 'PARTES' : group.kind === 'offset' ? `SE CRUZÓ EN ${parts.length} DEUDAS` : `REPARTIDO EN ${parts.length} DEUDAS`}</Copy>
         {parts.map(part => {
           const debt = state.debts.find(item => item.id === part.debtId);
           const who = state.people.find(person => person.id === debt?.personId)?.name;
@@ -439,7 +439,7 @@ export function RecordScreen() {
   const target = { kind: (param(params.kind) || 'record') as FormTarget['kind'], personId: param(params.personId) || undefined, debtId: param(params.debtId) || undefined, operationId: param(params.operationId) || undefined };
   const title = target.kind === 'person' ? 'Nueva persona' : target.kind === 'editPerson' ? 'Editar persona' : target.kind === 'settle' ? 'Registrar cobro o pago' : target.kind === 'increase' ? 'Ampliar deuda'
     : target.kind === 'forgive' ? 'Perdonar parte' : target.kind === 'correct' ? 'Corregir importe' : target.kind === 'reopen' ? 'Reabrir deuda'
-    : target.kind === 'offset' ? 'Compensar' : target.kind === 'editDebt' ? 'Editar deuda' : target.kind === 'adjust' ? 'Ajustar saldo' : target.kind === 'editMoney' ? 'Editar movimiento' : 'Nuevo movimiento';
+    : target.kind === 'offset' ? 'Cruzar cuentas' : target.kind === 'editDebt' ? 'Editar deuda' : target.kind === 'adjust' ? 'Cuadrar con mi saldo real' : target.kind === 'editMoney' ? 'Editar movimiento' : 'Nuevo movimiento';
   const saved = (message: string, createdPersonId?: string, undo?: string) => {
     notify(message, undo);
     // Persona nueva: se sustituye el formulario por su ficha (Atrás vuelve a donde estabas).

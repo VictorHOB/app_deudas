@@ -21,7 +21,7 @@ export function kindLabelOf(state: FinanceState, op: Operation) {
 }
 export type GroupKind = 'single' | 'payment' | 'offset' | 'shared';
 /**
- * Registro de varias partes hecho en una sola acción: un cobro/pago repartido, una compensación
+ * Registro de varias partes hecho en una sola acción: un cobro/pago repartido, un cruce de cuentas
  * (cobros y pagos sin dinero a la vez) o un gasto compartido (varias deudas y, quizá, tu gasto).
  */
 export function groupOf(state: FinanceState, op: Operation): { kind: GroupKind; parts: Operation[] } {
@@ -96,7 +96,7 @@ export function OperationList({ operations, showVoided = false, collapse = true,
       : parts.filter(item => group.kind === 'payment' || state.debts.find(debt => debt.id === item.debtId)?.direction === 'receivable').reduce((sum, item) => sum + item.amount, 0) : undefined;
     return <ListRow key={op.id} label={`Ver movimiento: ${op.title}`} onPress={() => universe.openOperation(op.id, from)}>
       <View style={[ui.row, { flexWrap: 'nowrap' }]}><View style={ui.grow}><Copy variant="cardTitle">{op.title}</Copy></View><MovementAmount op={op} cash={cash} total={total} /></View>
-      <Copy variant="label" tone="textSecondary">{hidePerson ? '' : `${grouped && group.kind === 'shared' ? 'Varias personas' : personNameOf(state, op)} · `}{group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? 'Compensación' : kindLabelOf(state, op)}{grouped ? groupLabel(group.kind, parts.length) : ''} · {formatDay(op.effectiveDate)}</Copy>
+      <Copy variant="label" tone="textSecondary">{hidePerson ? '' : `${grouped && group.kind === 'shared' ? 'Varias personas' : personNameOf(state, op)} · `}{group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? 'Cruce de cuentas' : kindLabelOf(state, op)}{grouped ? groupLabel(group.kind, parts.length) : ''} · {formatDay(op.effectiveDate)}</Copy>
       {(op.voided || op.revisions?.length) && <View style={ui.row}>
         {!!op.voided && <Badge label="Anulado" tone="danger" />}
         {!!op.revisions?.length && <Badge label="Editado" />}
