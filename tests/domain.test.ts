@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 
 import { planTransition } from '../src/data/transition';
-import { applyFinanceAction, debtTotals, debtVoided, financeTotals, newId, type FinanceAction, type FinanceState } from '../src/domain/finance';
+import { createBackup, parseBackup } from '../src/data/backup';
+import { applyFinanceAction, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
 function test(name: string, run: () => void) {
@@ -118,9 +119,212 @@ test('Plan de guardado: corrección y anulación', () => {
   assert.deepEqual(planTransition(corrected, apply(corrected, voidAction), voidAction, at).map(w => w.type), ['void', 'command']);
 });
 
+function tomWithThreeDebts() {
+  let s = apply(empty(), { type: 'person', id: 'tom', name: 'Tom', detail: '' });
+  const personId = s.people[0].id;
+  s = apply(s, record({ kind: 'receivable', amount: 1000, personId, title: 'Uno', effectiveDate: '2026-11-01' }),
+    record({ kind: 'receivable', amount: 1000, personId, title: 'Dos', effectiveDate: '2026-11-02' }),
+    record({ kind: 'receivable', amount: 1000, personId, title: 'Tres', effectiveDate: '2026-11-03' }));
+  return { s, personId };
+}
+const payment = (personId: string, allocations: { debtId: string; amount: number }[]): FinanceAction =>
+  ({ type: 'payment', id: id(), personId, direction: 'receivable', title: 'Cobro de Tom', detail: '', allocations, effectiveDate: '2026-11-20', recordedAt: at });
+
+test('Pago repartido: 3 deudas de 10, cobro de 20 → dos saldadas, una con 10, +20 en un solo grupo', () => {
+  const { s, personId } = tomWithThreeDebts();
+  const { allocations, leftover } = suggestAllocation(s, personId, 'receivable', 2000);
+  assert.deepEqual(allocations.map(item => item.amount), [1000, 1000, 0]);
+  assert.equal(leftover, 0);
+  const after = apply(s, payment(personId, allocations));
+  assert.deepEqual(s.debts.map(debt => debtTotals(after, debt.id).pending), [0, 0, 1000]);
+  assert.equal(financeTotals(after).current, 2000);
+  const settles = after.operations.filter(op => op.kind === 'settle');
+  assert.equal(settles.length, 2);
+  assert.equal(new Set(settles.map(op => op.commandId)).size, 1);
+});
+
+test('Pago repartido: exceso o deuda de otra persona se bloquean; sugerencia indica sobrante', () => {
+  const { s, personId } = tomWithThreeDebts();
+  assert.equal(suggestAllocation(s, personId, 'receivable', 4000).leftover, 1000);
+  assert.throws(() => apply(s, payment(personId, [{ debtId: s.debts[0].id, amount: 1500 }])), /supera lo que falta/);
+  const other = apply(s, { type: 'person', id: 'ana', name: 'Ana', detail: '' }, record({ kind: 'receivable', amount: 500, personId: 'person-ana' }));
+  assert.throws(() => apply(other, payment(personId, [{ debtId: lastDebt(other), amount: 100 }])), /misma persona/);
+});
+
+test('Anular un pago repartido anula todas sus partes', () => {
+  const { s, personId } = tomWithThreeDebts();
+  let after = apply(s, payment(personId, suggestAllocation(s, personId, 'receivable', 2000).allocations));
+  after = apply(after, voidOp(after.operations.filter(op => op.kind === 'settle')[0].id));
+  assert.equal(after.operations.filter(op => op.voided).length, 2);
+  assert.equal(financeTotals(after).current, 0);
+});
+
+test('Eliminar anulados: un cobro anulado desaparece; lo vigente no se puede eliminar', () => {
+  let s = apply(empty(), record({ kind: 'receivable', amount: 1000 }));
+  s = apply(s, operate({ debtId: lastDebt(s), kind: 'settle', amount: 300 })); const pay = lastOp(s);
+  assert.throws(() => apply(s, { type: 'purge', id: id(), operationIds: [pay] }), /Solo se pueden eliminar movimientos anulados/);
+  s = apply(s, voidOp(pay), { type: 'purge', id: id(), operationIds: [pay] });
+  assert.equal(s.operations.length, 1); assert.equal(s.debts.length, 1);
+});
+
+test('Eliminar una apertura anulada elimina la deuda completa', () => {
+  let s = apply(empty(), record({ kind: 'payable', amount: 1000 }));
+  s = apply(s, operate({ debtId: lastDebt(s), kind: 'settle', amount: 200 })); const pay = lastOp(s);
+  const opening = s.operations[0].id;
+  s = apply(s, voidOp(pay), voidOp(opening));
+  const purge: FinanceAction = { type: 'purge', id: id(), operationIds: [opening] };
+  const after = apply(s, purge);
+  assert.equal(after.operations.length, 0); assert.equal(after.debts.length, 0);
+  assert.deepEqual(planTransition(s, after, purge, at).map(w => w.type), ['deleteOperation', 'deleteOperation', 'deleteDebt', 'command']);
+});
+
+function sampleState() {
+  const { s, personId } = tomWithThreeDebts();
+  let after = apply(s, record({ kind: 'initial', amount: 5000 }), payment(personId, suggestAllocation(s, personId, 'receivable', 1500).allocations));
+  after = apply(after, operate({ debtId: after.debts[2].id, kind: 'correct', amount: 1200, title: 'Ajuste', detail: 'Era 12' }));
+  after = apply(after, voidOp(after.operations.find(op => op.kind === 'initial')!.id));
+  return after;
+}
+
+test('Respaldo: exportar y volver a leer da exactamente el mismo estado', () => {
+  const state = sampleState();
+  const file = JSON.stringify(createBackup(state, 2, at));
+  const { state: restored, summary } = parseBackup(file, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(restored)), JSON.parse(JSON.stringify(state)));
+  assert.deepEqual(financeTotals(restored), financeTotals(state));
+  assert.equal(summary.operations, state.operations.length);
+});
+
+test('Respaldo: rechaza archivos ajenos, de versión futura, rotos o incoherentes', () => {
+  const good = createBackup(sampleState(), 2, at);
+  assert.throws(() => parseBackup('no es json', 2), /JSON legible/);
+  assert.throws(() => parseBackup(JSON.stringify({ ...good, app: 'otra' }), 2), /no es una copia de Give and Take/);
+  assert.throws(() => parseBackup(JSON.stringify({ ...good, schemaVersion: 3 }), 2), /versión más reciente/);
+  const orphan = JSON.parse(JSON.stringify(good));
+  orphan.data.operations[0].debtId = 'no-existe';
+  assert.throws(() => parseBackup(JSON.stringify(orphan), 2), /deuda inexistente/);
+  const overpaid = JSON.parse(JSON.stringify(good));
+  overpaid.data.operations.filter((op: { kind: string }) => op.kind === 'settle')[0].amount = 999999;
+  assert.throws(() => parseBackup(JSON.stringify(overpaid), 2), /más pagado que reconocido/);
+});
+
+test('Editar persona: cambia nombre y detalle, conserva ID y deudas; se guarda como actualización', () => {
+  const { s, personId } = tomWithThreeDebts();
+  const action: FinanceAction = { type: 'editPerson', id: id(), personId, name: '  Tomás ', detail: 'Primo' };
+  const after = apply(s, action);
+  assert.deepEqual(after.people[0], { id: personId, name: 'Tomás', detail: 'Primo' });
+  assert.equal(after.debts.filter(debt => debt.personId === personId).length, 3);
+  assert.deepEqual(planTransition(s, after, action, at).map(w => w.type), ['personUpdate', 'command']);
+  assert.throws(() => apply(s, { ...action, id: id(), name: ' ' }), /nombre/);
+});
+
 test('IDs únicos', () => {
   const ids = new Set(Array.from({ length: 2000 }, newId));
   assert.equal(ids.size, 2000);
+});
+
+// ───── Casos reales (copia del 26/11): pago sin dinero, compensación, gasto compartido, editar deuda ─────
+const person = (name: string): FinanceAction => ({ type: 'person', id: name.toLowerCase(), name, detail: '' });
+const debtOf = (state: FinanceState, title: string) => state.debts.find(debt => debt.title === title)!.id;
+
+test('Kevin: «Cobro behemot» se sugiere para «Mtg behemot» aunque «Deuda previa» sea más antigua', () => {
+  const s = apply(empty(), person('Kevin'),
+    record({ kind: 'receivable', amount: 7000, personId: 'person-kevin', title: 'Deuda previa', effectiveDate: '2026-10-01' }),
+    record({ kind: 'receivable', amount: 2400, personId: 'person-kevin', title: 'Mtg behemot', effectiveDate: '2026-11-20' }));
+  assert.deepEqual(suggestAllocation(s, 'person-kevin', 'receivable', 2400, 'Cobro behemot').allocations.filter(item => item.amount)
+    .map(item => item.debtId), [debtOf(s, 'Mtg behemot')]);
+  assert.deepEqual(suggestAllocation(s, 'person-kevin', 'receivable', 2400, 'Cobro de Kevin').allocations[0].debtId, debtOf(s, 'Deuda previa'));
+});
+
+test('Pago sin dinero (histórico o en especie): reduce la deuda y no cambia Mi dinero', () => {
+  const s = apply(empty(), person('Kevin'), record({ kind: 'receivable', amount: 7000, personId: 'person-kevin', title: 'Deuda previa' }));
+  const viaPayment = apply(s, { type: 'payment', id: id(), personId: 'person-kevin', direction: 'receivable', title: 'Pago previo', detail: 'Antes de usar la app',
+    allocations: [{ debtId: lastDebt(s), amount: 3000 }], withCash: false, effectiveDate: '2026-11-01', recordedAt: at });
+  assert.equal(debtTotals(viaPayment, lastDebt(s)).pending, 4000);
+  assert.equal(financeTotals(viaPayment).current, 0);
+  const viaDebt = apply(s, operate({ debtId: lastDebt(s), kind: 'settle', amount: 1000, withCash: false, detail: 'Carta' }));
+  assert.equal(lastOp(viaDebt) && viaDebt.operations[viaDebt.operations.length - 1].cash, 0);
+  assert.equal(debtTotals(viaDebt, lastDebt(s)).pending, 6000);
+});
+
+test('Chato: compensar 27 cruza lo que le debo con lo que me debe; queda 19,21 a mi favor y Mi dinero igual', () => {
+  const chato = 'person-chato';
+  const s = apply(empty(), person('Chato'),
+    record({ kind: 'receivable', amount: 1571, personId: chato, title: 'Temu noviembre', effectiveDate: '2026-11-01' }),
+    record({ kind: 'receivable', amount: 1850, personId: chato, title: 'Mtg quito', effectiveDate: '2026-11-02' }),
+    record({ kind: 'payable', amount: 2400, personId: chato, title: 'Mtg queen of Dale', effectiveDate: '2026-11-03' }),
+    record({ kind: 'receivable', amount: 1200, personId: chato, title: 'Mtg cubo foil', effectiveDate: '2026-11-04' }),
+    record({ kind: 'payable', amount: 300, personId: chato, title: 'Envio', effectiveDate: '2026-11-05' }));
+  assert.equal(offsetPlan(s, chato, 0).max, 2700);
+  const action: FinanceAction = { type: 'offset', id: id(), personId: chato, amount: 2700, title: 'Compensación', detail: '', effectiveDate: '2026-11-25', recordedAt: at };
+  const after = apply(s, action);
+  const totals = financeTotals(after);
+  assert.equal(totals.receivable, 1921);
+  assert.equal(totals.payable, 0);
+  assert.equal(totals.current, 0);
+  assert.equal(debtTotals(after, debtOf(after, 'Temu noviembre')).pending, 0);
+  assert.equal(debtTotals(after, debtOf(after, 'Mtg quito')).pending, 721);
+  assert.ok(after.operations.filter(op => op.commandId === action.id).every(op => op.kind === 'settle' && op.cash === 0));
+  assert.throws(() => apply(s, { ...action, id: id(), amount: 2701 }), /Como máximo/);
+  const undone = apply(after, voidOp(after.operations[after.operations.length - 1].id));
+  assert.equal(financeTotals(undone).payable, 2700);
+});
+
+test('Temu: gasto compartido pagado por Evelyn → le debo 216, cada amigo me debe su parte, mi parte 60,22, Mi dinero igual', () => {
+  const s = apply(empty(), person('Evelyn'), person('Cinthita'), person('Drakharis'));
+  const action: FinanceAction = { type: 'shared', id: id(), title: 'Temu noviembre', detail: '', payer: 'person-evelyn', myShare: 12384,
+    shares: [{ personId: 'person-cinthita', amount: 6237 }, { personId: 'person-drakharis', amount: 2979 }], effectiveDate: '2026-11-25', recordedAt: at };
+  const after = apply(s, action);
+  const totals = financeTotals(after);
+  assert.equal(totals.payable, 21600);
+  assert.equal(totals.receivable, 9216);
+  assert.equal(totals.current, 0);
+  assert.equal(sharedParts(after, action.id).length, 3);
+  // Si Evelyn también tiene parte, le debo el total menos su parte.
+  const withHer = apply(s, { ...action, id: id(), shares: [...(action as { shares: { personId: string; amount: number }[] }).shares, { personId: 'person-evelyn', amount: 1000 }] });
+  assert.equal(financeTotals(withHer).payable, 21600);
+  assert.equal(financeTotals(withHer).receivable, 9216);
+});
+
+test('Gasto compartido pagado por mí: sale el total de Mi dinero; mi parte es gasto y el resto queda por cobrar', () => {
+  const s = apply(empty(), person('Chato'), person('Kevin'), { type: 'record', id: id(), kind: 'initial', title: 'Banco', detail: '', amount: 50000, origin: 'previous', mandatory: false, effectiveDate: '2026-11-01', recordedAt: at });
+  const action: FinanceAction = { type: 'shared', id: id(), title: 'Pizza', detail: '', payer: 'me', myShare: 1000,
+    shares: [{ personId: 'person-chato', amount: 1000 }, { personId: 'person-kevin', amount: 1500 }], effectiveDate: '2026-11-25', recordedAt: at };
+  const after = apply(s, action);
+  assert.equal(financeTotals(after).current, 50000 - 3500);
+  assert.equal(financeTotals(after).receivable, 2500);
+  // Anular el gasto completo se bloquea si alguien ya pagó su parte.
+  const paid = apply(after, operate({ debtId: after.debts.find(debt => debt.personId === 'person-chato')!.id, kind: 'settle', amount: 1000 }));
+  assert.throws(() => apply(paid, voidOp(after.operations.find(op => op.commandId === action.id)!.id)), /movimiento posterior/);
+  const voided = apply(after, voidOp(after.operations.find(op => op.commandId === action.id)!.id));
+  assert.equal(financeTotals(voided).current, 50000);
+  assert.equal(financeTotals(voided).receivable, 0);
+});
+
+test('Editar deuda: importe, fecha y título; queda constancia; se guarda como actualización; no baja de lo pagado', () => {
+  let s = apply(empty(), person('Kevin'), record({ kind: 'receivable', amount: 7000, personId: 'person-kevin', title: 'Deuda previa', effectiveDate: '2026-11-25' }));
+  s = apply(s, operate({ debtId: lastDebt(s), kind: 'settle', amount: 3000 }));
+  const debtId = lastDebt(s);
+  const action: FinanceAction = { type: 'editDebt', id: id(), debtId, title: 'Deuda previa (octubre)', detail: 'Antes de la app', amount: 8000, effectiveDate: '2026-10-01', reason: '', recordedAt: at };
+  const after = apply(s, action);
+  const opening = after.operations.find(op => op.debtId === debtId && op.kind === 'opening')!;
+  assert.equal(opening.effectiveDate, '2026-10-01');
+  assert.equal(after.debts[0].title, 'Deuda previa (octubre)');
+  assert.equal(debtTotals(after, debtId).pending, 5000);
+  assert.equal(opening.revisions?.length, 1);
+  assert.match(opening.revisions![0].detail, /Fecha: 2026-11-25 → 2026-10-01/);
+  assert.deepEqual(planTransition(s, after, action, at).map(w => w.type), ['debtEdit', 'operationAmount', 'revision', 'operationEdit', 'command']);
+  assert.throws(() => apply(s, { ...action, id: id(), amount: 2000 }), /menor que lo ya pagado/);
+  assert.throws(() => apply(s, { ...action, id: id(), title: 'Deuda previa', detail: '', amount: 7000, effectiveDate: '2026-11-25' }), /No hay cambios/);
+  // Fuera de «Editar deuda», el guardado rechaza cambiar textos o fechas.
+  assert.throws(() => planTransition(s, after, { ...action, type: 'mandatory', value: false } as unknown as FinanceAction, at), /fuera de «Editar deuda»/);
+});
+
+test('Editar un histórico ya saldado mantiene su cierre al mismo importe', () => {
+  const s = apply(empty(), person('Ariel'), record({ kind: 'receivable', amount: 1936, personId: 'person-ariel', title: 'Temu', closure: 'historical' }));
+  const after = apply(s, { type: 'editDebt', id: id(), debtId: lastDebt(s), title: 'Temu', detail: '', amount: 2000, effectiveDate: '2026-10-15', reason: 'Monto real', recordedAt: at });
+  assert.equal(debtTotals(after, lastDebt(s)).pending, 0);
+  assert.equal(debtTotals(after, lastDebt(s)).total, 2000);
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);

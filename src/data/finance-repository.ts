@@ -57,6 +57,9 @@ export async function persistWrites(writes: Write[]): Promise<void> {
           await database.runAsync('INSERT INTO people (id, name, detail) VALUES (?, ?, ?);',
             write.person.id, write.person.name, write.person.detail);
           break;
+        case 'personUpdate':
+          await expectOne(database.runAsync('UPDATE people SET name = ?, detail = ? WHERE id = ?;', write.person.name, write.person.detail, write.person.id), write.person.id);
+          break;
         case 'debt': {
           const debt = write.debt;
           await database.runAsync(
@@ -76,6 +79,13 @@ export async function persistWrites(writes: Write[]): Promise<void> {
             op.amount, op.cash, op.effectiveDate, op.recordedAt, op.origin ?? null);
           break;
         }
+        case 'debtEdit':
+          await expectOne(database.runAsync('UPDATE debts SET title = ?, due_date = ? WHERE id = ?;', write.title, write.dueDate ?? null, write.id), write.id);
+          break;
+        case 'operationEdit':
+          await expectOne(database.runAsync('UPDATE operations SET title = ?, detail = ?, effective_date = ? WHERE id = ? AND voided_at IS NULL;',
+            write.title, write.detail, write.effectiveDate, write.id), write.id);
+          break;
         case 'operationAmount':
           await expectOne(database.runAsync('UPDATE operations SET amount = ?, cash = ? WHERE id = ? AND voided_at IS NULL;',
             write.amount, write.cash, write.id), write.id);
@@ -89,6 +99,14 @@ export async function persistWrites(writes: Write[]): Promise<void> {
           await expectOne(database.runAsync('UPDATE operations SET voided_at = ?, void_reason = ? WHERE id = ? AND voided_at IS NULL;',
             write.voided.at, write.voided.reason, write.id), write.id);
           break;
+        case 'deleteOperation':
+          await database.runAsync('DELETE FROM operation_revisions WHERE operation_id = ?;', write.id);
+          await expectOne(database.runAsync('DELETE FROM operations WHERE id = ? AND voided_at IS NOT NULL;', write.id), write.id);
+          break;
+        case 'deleteDebt':
+          await expectOne(database.runAsync('DELETE FROM debts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM operations WHERE debt_id = ?);',
+            write.id, write.id), write.id);
+          break;
         case 'command':
           await database.runAsync('INSERT INTO applied_commands (id, type, applied_at) VALUES (?, ?, ?);',
             write.id, write.actionType, write.appliedAt);
@@ -101,4 +119,33 @@ export async function persistWrites(writes: Write[]): Promise<void> {
 async function expectOne(result: Promise<{ changes: number }>, id: string) {
   const { changes } = await result;
   if (changes !== 1) throw new Error(`No se pudo actualizar el registro ${id}. Recarga la app.`);
+}
+
+/**
+ * Restaura una copia: borra todo y escribe el estado del archivo en UNA transacción.
+ * Si algo falla, SQLite revierte y los datos anteriores quedan intactos.
+ */
+export async function restoreAll(state: FinanceState): Promise<void> {
+  const database = await getDatabase();
+  await database.withTransactionAsync(async () => {
+    await database.execAsync(`DELETE FROM applied_commands; DELETE FROM operation_revisions; DELETE FROM operations; DELETE FROM debts; DELETE FROM people;`);
+    for (const person of state.people)
+      await database.runAsync('INSERT INTO people (id, name, detail) VALUES (?, ?, ?);', person.id, person.name, person.detail);
+    for (const debt of state.debts)
+      await database.runAsync('INSERT INTO debts (id, person_id, title, direction, mandatory, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);',
+        debt.id, debt.personId ?? null, debt.title, debt.direction, debt.mandatory ? 1 : 0, debt.dueDate ?? null, debt.createdAt);
+    for (const op of state.operations) {
+      await database.runAsync(
+        `INSERT INTO operations (id, command_id, debt_id, person_id, kind, title, detail, amount, cash, effective_date, recorded_at, origin, voided_at, void_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        op.id, op.commandId, op.debtId ?? null, op.debtId ? null : op.personId ?? null, op.kind, op.title, op.detail, op.amount, op.cash,
+        op.effectiveDate, op.recordedAt, op.origin ?? null, op.voided?.at ?? null, op.voided?.reason ?? null);
+      for (const revision of op.revisions ?? [])
+        await database.runAsync('INSERT INTO operation_revisions (operation_id, before_amount, after_amount, title, detail, recorded_at) VALUES (?, ?, ?, ?, ?, ?);',
+          op.id, revision.before, revision.after, revision.title, revision.detail, revision.recordedAt);
+    }
+    const restoredAt = new Date().toISOString();
+    for (const id of state.applied)
+      await database.runAsync('INSERT INTO applied_commands (id, type, applied_at) VALUES (?, ?, ?);', id, 'restored', restoredAt);
+  });
 }

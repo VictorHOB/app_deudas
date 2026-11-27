@@ -3,13 +3,18 @@ import type { Debt, FinanceAction, FinanceState, Operation, Person, Revision, Vo
 /** Escritura atómica que lleva SQLite del estado anterior al siguiente. Sin dependencias de SQLite: se prueba en Node. */
 export type Write =
   | { type: 'person'; person: Person }
+  | { type: 'personUpdate'; person: Person }
   | { type: 'debt'; debt: Debt }
   | { type: 'debtMandatory'; id: string; mandatory: boolean }
+  | { type: 'debtEdit'; id: string; title: string; dueDate?: string }
   | { type: 'operation'; operation: Operation }
   | { type: 'operationAmount'; id: string; amount: number; cash: number }
+  | { type: 'operationEdit'; id: string; title: string; detail: string; effectiveDate: string }
   | { type: 'revision'; operationId: string; revision: Revision }
   | { type: 'void'; id: string; voided: Void }
-  | { type: 'command'; id: string; actionType: FinanceAction['type']; appliedAt: string };
+  | { type: 'command'; id: string; actionType: FinanceAction['type']; appliedAt: string }
+  | { type: 'deleteOperation'; id: string }
+  | { type: 'deleteDebt'; id: string };
 
 function fail(message: string): never {
   throw new Error(`Cambio no soportado por el guardado: ${message}`);
@@ -21,11 +26,24 @@ export function planTransition(previous: FinanceState, next: FinanceState, actio
   if (previous === next) return [];
   const writes: Write[] = [];
 
+  // Borrados: solo movimientos ya anulados, y deudas que se quedan sin ningún movimiento.
+  const remainingOps = new Set(next.operations.map(op => op.id));
+  const removedOps = previous.operations.filter(op => !remainingOps.has(op.id));
+  for (const op of removedOps) {
+    if (!op.voided) fail(`movimiento ${op.id} eliminado sin anular`);
+    writes.push({ type: 'deleteOperation', id: op.id });
+  }
+  const remainingDebts = new Set(next.debts.map(debt => debt.id));
+  for (const debt of previous.debts.filter(item => !remainingDebts.has(item.id))) {
+    if (next.operations.some(op => op.debtId === debt.id)) fail(`deuda ${debt.id} eliminada con movimientos`);
+    writes.push({ type: 'deleteDebt', id: debt.id });
+  }
+
   const people = new Map(previous.people.map(item => [item.id, item]));
   for (const person of next.people) {
     const before = people.get(person.id);
     if (!before) writes.push({ type: 'person', person });
-    else if (!same(before, person)) fail(`persona ${person.id} modificada`);
+    else if (!same(before, person)) writes.push({ type: 'personUpdate', person });
   }
   if (next.people.length < previous.people.length) fail('personas eliminadas');
 
@@ -34,9 +52,12 @@ export function planTransition(previous: FinanceState, next: FinanceState, actio
     const before = debts.get(debt.id);
     if (!before) { writes.push({ type: 'debt', debt }); continue; }
     if (before.mandatory !== debt.mandatory) writes.push({ type: 'debtMandatory', id: debt.id, mandatory: debt.mandatory });
-    if (!same({ ...before, mandatory: debt.mandatory }, debt)) fail(`pendiente ${debt.id} modificado`);
+    if (before.title !== debt.title || before.dueDate !== debt.dueDate) {
+      if (action.type !== 'editDebt') fail(`pendiente ${debt.id} editado fuera de «Editar deuda»`);
+      writes.push({ type: 'debtEdit', id: debt.id, title: debt.title, dueDate: debt.dueDate });
+    }
+    if (!same({ ...before, mandatory: debt.mandatory, title: debt.title, dueDate: debt.dueDate }, debt)) fail(`pendiente ${debt.id} modificado`);
   }
-  if (next.debts.length < previous.debts.length) fail('pendientes eliminados');
 
   const operations = new Map(previous.operations.map(item => [item.id, item]));
   const created: Write[] = [];
@@ -56,11 +77,14 @@ export function planTransition(previous: FinanceState, next: FinanceState, actio
     for (const revision of newRevisions.slice(oldRevisions.length)) updated.push({ type: 'revision', operationId: operation.id, revision });
     if (operation.voided && !before.voided) updated.push({ type: 'void', id: operation.id, voided: operation.voided });
     if (before.voided && !same(before.voided, operation.voided)) fail(`anulación de ${operation.id} modificada`);
-    const { amount: _a, cash: _c, revisions: _r, voided: _v, ...restBefore } = before;
-    const { amount: _a2, cash: _c2, revisions: _r2, voided: _v2, ...restAfter } = operation;
+    if (before.title !== operation.title || before.detail !== operation.detail || before.effectiveDate !== operation.effectiveDate) {
+      if (action.type !== 'editDebt') fail(`movimiento ${operation.id} editado fuera de «Editar deuda»`);
+      updated.push({ type: 'operationEdit', id: operation.id, title: operation.title, detail: operation.detail, effectiveDate: operation.effectiveDate });
+    }
+    const { amount: _a, cash: _c, revisions: _r, voided: _v, title: _t, detail: _d, effectiveDate: _e, ...restBefore } = before;
+    const { amount: _a2, cash: _c2, revisions: _r2, voided: _v2, title: _t2, detail: _d2, effectiveDate: _e2, ...restAfter } = operation;
     if (!same(restBefore, restAfter)) fail(`movimiento ${operation.id} modificado`);
   }
-  if (next.operations.length < previous.operations.length) fail('movimientos eliminados');
 
   writes.push(...created, ...updated);
   if (next.applied.includes(action.id) && !previous.applied.includes(action.id))

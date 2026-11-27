@@ -6,10 +6,15 @@ import { Border, Interaction } from '@/constants/visual-tokens';
 
 type Props = ComponentProps<typeof Pressable> & {
   colors: ReviewColors;
+  /** Fondo al pasar el cursor o pulsar. Sin él, el control conserva su color y solo cambia la opacidad. */
+  hoverBackground?: string;
 };
 
-/** Feedback compartido; conserva los eventos, estilos y ref del control que lo usa. */
-export function InteractivePressable({ colors, style, disabled, accessibilityState,
+/**
+ * Estados compartidos. Regla: hover/pulsado nunca usan el color de «seleccionado» ni de «primario»;
+ * el foco de teclado es siempre un anillo de acento, nunca un relleno.
+ */
+export function InteractivePressable({ colors, style, disabled, accessibilityState, hoverBackground,
   onHoverIn, onHoverOut, onFocus, onBlur, android_ripple, ...props }: Props) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -20,10 +25,11 @@ export function InteractivePressable({ colors, style, disabled, accessibilitySta
       onHoverOut={(event) => { setHovered(false); onHoverOut?.(event); }}
       onFocus={(event) => { setFocused(Platform.OS === 'web'); onFocus?.(event); }}
       onBlur={(event) => { setFocused(false); onBlur?.(event); }}
-      android_ripple={disabled ? undefined : android_ripple ?? { color: colors.backgroundSelected }}
+      android_ripple={disabled ? undefined : android_ripple ?? { color: colors.hover }}
       style={(state) => [
         typeof style === 'function' ? style(state) : style,
-        !disabled && (hovered || focused || state.pressed) && { backgroundColor: colors.backgroundSelected },
+        !disabled && (hovered || state.pressed) && hoverBackground && { backgroundColor: hoverBackground },
+        !disabled && hovered && !hoverBackground && { opacity: 0.88 },
         !disabled && focused && Platform.OS === 'web' && {
           outlineStyle: 'solid', outlineWidth: Border.selected, outlineOffset: Border.selected, outlineColor: colors.accent,
         },

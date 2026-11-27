@@ -8,6 +8,13 @@ export type ReviewColors = {
   border: string;
   income: string;
   expense: string;
+  /** Texto sobre un relleno de acento (botón primario). */
+  onAccent: string;
+  /** Solo errores y acciones destructivas; nunca dinero. */
+  danger: string;
+  dangerSurface: string;
+  /** Capa sutil de hover/pulsación para filas y controles transparentes. */
+  hover: string;
 };
 
 export const semanticPalette: { name: string; light: ReviewColors; dark: ReviewColors } = {
@@ -16,11 +23,13 @@ export const semanticPalette: { name: string; light: ReviewColors; dark: ReviewC
       background: '#F5F7FA', backgroundElement: '#FFFFFF', backgroundSelected: '#EAF0FF',
       text: '#172B45', textSecondary: '#52657C', accent: '#1D4ED8', border: '#75859B',
       income: '#0F766E', expense: '#9A3412',
+      onAccent: '#FFFFFF', danger: '#B91C1C', dangerSurface: '#FEE2E2', hover: '#172B4512',
     },
     dark: {
       background: '#111A29', backgroundElement: '#1A273B', backgroundSelected: '#253B59',
       text: '#E8EFF9', textSecondary: '#B2C2D8', accent: '#93C5FD', border: '#95A6C0',
       income: '#5EEAD4', expense: '#FDBA74',
+      onAccent: '#0B1B33', danger: '#FCA5A5', dangerSurface: '#3B1D24', hover: '#E8EFF917',
     },
 };
 
@@ -47,3 +56,21 @@ export function contrastRatio(first: string, second: string): number {
   const b = luminance(second);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
+
+/**
+ * Tono de cada universo (pestaña). Solo pinta la pestaña activa y la cabecera:
+ * nunca botones, importes ni estados, para no chocar con verde/naranja del dinero.
+ */
+export type Universe = 'home' | 'people' | 'movements';
+export const universePalette: Record<'light' | 'dark', Record<Universe, { tone: string; onTone: string; soft: string }>> = {
+  light: {
+    home: { tone: '#1D4ED8', onTone: '#FFFFFF', soft: '#DBEAFE' },
+    people: { tone: '#6D28D9', onTone: '#FFFFFF', soft: '#EDE9FE' },
+    movements: { tone: '#BE185D', onTone: '#FFFFFF', soft: '#FCE7F3' },
+  },
+  dark: {
+    home: { tone: '#93C5FD', onTone: '#0B1B33', soft: '#1E3A5F' },
+    people: { tone: '#C4B5FD', onTone: '#1E1038', soft: '#33275A' },
+    movements: { tone: '#F9A8D4', onTone: '#3A0A22', soft: '#4A2038' },
+  },
+};

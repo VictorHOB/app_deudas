@@ -83,6 +83,9 @@ const migrations: string[] = [
   );`,
 ];
 
+/** Versión de esquema que esta app entiende (se guarda en cada copia de seguridad). */
+export const SCHEMA_VERSION = migrations.length;
+
 async function initializeDatabase(database: SQLite.SQLiteDatabase): Promise<void> {
   await database.execAsync('PRAGMA foreign_keys = ON;');
 
