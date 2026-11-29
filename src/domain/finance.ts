@@ -1,4 +1,6 @@
 // Reglas independientes de React y de SQLite. Importes en centavos USD.
+import { formatMoney } from './format';
+
 export type Direction = 'receivable' | 'payable';
 export type Origin = 'previous' | 'money' | 'credit';
 export type Person = { id: string; name: string; detail: string };
@@ -16,20 +18,35 @@ export type Operation = {
   title: string; detail: string; amount: number; cash: number;
   effectiveDate: string; recordedAt: string; origin?: Origin;
   revisions?: Revision[]; voided?: Void;
+  /** Fuente de financiamiento donde entró o salió el dinero. Sin valor = la principal (registros anteriores a las fuentes). */
+  sourceId?: string;
 };
-export type FinanceState = { people: Person[]; debts: Debt[]; operations: Operation[]; applied: string[] };
+/** Fuente de financiamiento (banco, cartera, caja chica). Siempre existe la principal: se puede renombrar, no eliminar. */
+export type Source = { id: string; name: string; main: boolean; createdAt: string };
+export type FinanceState = { people: Person[]; debts: Debt[]; operations: Operation[]; applied: string[]; sources: Source[] };
 type Stamp = { id: string; effectiveDate: string; recordedAt: string };
+/** sourceId: de qué fuente sale o a cuál entra el dinero (sin valor = la principal). */
+type FromSource = { sourceId?: string };
 export type FinanceAction =
   | { type: 'person'; id: string; name: string; detail: string }
   /** Corrige el nombre o el detalle de una persona existente (su ID e historial no cambian). */
   | { type: 'editPerson'; id: string; personId: string; name: string; detail: string }
-  | (Stamp & { type: 'record'; kind: 'initial' | 'income' | 'expense' | Direction; personId?: string; newPerson?: { name: string; detail: string }; title: string; detail: string; amount: number; origin: Origin; mandatory: boolean; dueDate?: string; closure?: 'historical' | 'cash' })
+  /** withCash=false en un ingreso o gasto: histórico, queda anotado sin cambiar el saldo. */
+  | (Stamp & FromSource & { type: 'record'; kind: 'initial' | 'income' | 'expense' | Direction; personId?: string; newPerson?: { name: string; detail: string }; title: string; detail: string; amount: number; origin: Origin; mandatory: boolean; dueDate?: string; closure?: 'historical' | 'cash'; withCash?: boolean })
   /** withCash=false en un cobro/pago: se saldó sin dinero (en especie, intercambio o histórico). */
-  | (Stamp & { type: 'operate'; debtId: string; kind: 'settle' | 'increase' | 'forgive' | 'correct'; title: string; detail: string; amount: number; origin: Origin; reopen: boolean; withCash?: boolean })
+  | (Stamp & FromSource & { type: 'operate'; debtId: string; kind: 'settle' | 'increase' | 'forgive' | 'correct'; title: string; detail: string; amount: number; origin: Origin; reopen: boolean; withCash?: boolean })
   | { type: 'mandatory'; id: string; debtId: string; value: boolean }
   | { type: 'void'; id: string; operationId: string; reason: string; recordedAt: string }
   /** Un cobro o pago real repartido entre varias deudas de la misma persona y sentido. */
-  | (Stamp & { type: 'payment'; personId: string; direction: Direction; title: string; detail: string; allocations: Allocation[]; withCash?: boolean })
+  | (Stamp & FromSource & { type: 'payment'; personId: string; direction: Direction; title: string; detail: string; allocations: Allocation[]; withCash?: boolean })
+  /** Nueva fuente, cambio de nombre, o eliminación (solo si no es la principal y no tiene movimientos). */
+  | { type: 'source'; id: string; name: string; createdAt: string }
+  | { type: 'editSource'; id: string; sourceId: string; name: string }
+  | { type: 'deleteSource'; id: string; sourceId: string }
+  /** Actualizar saldo: se escribe el saldo real y se registra la diferencia como ingreso o gasto de esa fuente. */
+  | (Stamp & { type: 'balance'; sourceId: string; balance: number; detail: string })
+  /** Pasa dinero de una fuente a otra: Mi dinero no cambia. */
+  | (Stamp & { type: 'transfer'; fromSourceId: string; toSourceId: string; amount: number; title: string; detail: string })
   /** Cruza lo que una persona te debe con lo que le debes, sin mover dinero. Ambos lados deben sumar lo mismo. */
   | (Stamp & { type: 'offset'; personId: string; receivable: Allocation[]; payable: Allocation[]; title: string; detail: string })
   /** Edita un movimiento de Mi dinero (saldo inicial, ingreso o gasto). Queda constancia en el historial. */
@@ -38,12 +55,36 @@ export type FinanceAction =
    * Gasto compartido: un total repartido entre varias personas y, opcionalmente, yo.
    * payer 'me': lo pagué yo ahora (sale de Mi dinero); si no, el ID de quien lo pagó (le debo el total menos su propia parte).
    */
-  | (Stamp & { type: 'shared'; title: string; detail: string; payer: 'me' | string; myShare: number; shares: { personId: string; amount: number }[] })
+  | (Stamp & FromSource & { type: 'shared'; title: string; detail: string; payer: 'me' | string; myShare: number; shares: { personId: string; amount: number }[] })
   /** Edita la deuda sobre su registro inicial: importe, fecha, título, detalle y vencimiento. Queda constancia en el historial. */
   | { type: 'editDebt'; id: string; debtId: string; title: string; detail: string; amount: number; effectiveDate: string; dueDate?: string; reason: string; recordedAt: string }
   /** Elimina definitivamente movimientos ya anulados (no afectan ningún saldo). */
   | { type: 'purge'; id: string; operationIds: string[] };
 export type Allocation = { debtId: string; amount: number };
+
+/** La fuente principal: existe siempre (la crea la migración 3), se puede renombrar y no se elimina. */
+export const MAIN_SOURCE_ID = 'source-main';
+export const mainSource = (): Source => ({ id: MAIN_SOURCE_ID, name: 'Principal', main: true, createdAt: '2026-11-29T00:00:00.000Z' });
+export const emptyState = (): FinanceState => ({ people: [], debts: [], operations: [], applied: [], sources: [mainSource()] });
+
+/** Fuente de un movimiento. Los que mueven dinero o son de Mi dinero sin fuente guardada pertenecen a la principal. */
+export function sourceOf(op: Operation): string | undefined {
+  return op.sourceId ?? (op.cash !== 0 || !op.debtId ? MAIN_SOURCE_ID : undefined);
+}
+export function sourceBalance(state: FinanceState, sourceId: string) {
+  return state.operations.filter(op => isValid(op) && sourceOf(op) === sourceId).reduce((sum, op) => sum + op.cash, 0);
+}
+const nameKey = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+/** ¿Ya hay otra fuente con ese nombre? Ignora mayúsculas, tildes y espacios de más. */
+export function sourceNameTaken(state: FinanceState, name: string, exceptId?: string) {
+  return state.sources.some(source => source.id !== exceptId && nameKey(source.name) === nameKey(name));
+}
+/** Las dos partes de una transferencia (salida de una fuente y entrada en otra, mismo comando). Vacío si no lo es. */
+export function transferParts(state: FinanceState, op: Operation) {
+  if (op.debtId || (op.kind !== 'income' && op.kind !== 'expense')) return [];
+  const parts = state.operations.filter(item => item.commandId === op.commandId && !item.debtId && (item.kind === 'income' || item.kind === 'expense'));
+  return parts.length === 2 ? parts : [];
+}
 
 /** ID único para cada comando. Se guarda en SQLite: no depende de un contador en memoria. */
 export function newId(): string {
@@ -194,7 +235,64 @@ export function purgeScope(state: FinanceState, operationIds: string[]) {
 /** Acción completa y pura: si falla, no modifica el estado. El mismo intento no se aplica dos veces. */
 export function applyFinanceAction(state: FinanceState, action: FinanceAction): FinanceState {
   if (state.applied.includes(action.id)) return state;
-  const next: FinanceState = { ...state, people: [...state.people], debts: [...state.debts], operations: [...state.operations], applied: [...state.applied, action.id] };
+  const next = applyAction(state, action);
+  // Cada movimiento nuevo de dinero (o de Mi dinero, aunque sea histórico) queda en la fuente elegida.
+  const source = 'sourceId' in action && action.sourceId ? action.sourceId : MAIN_SOURCE_ID;
+  const known = new Set(state.operations.map(op => op.id));
+  if (!next.operations.some(op => !known.has(op.id) && !op.sourceId && (op.cash !== 0 || !op.debtId))) return next;
+  return { ...next, operations: next.operations.map(op => known.has(op.id) || op.sourceId || (op.cash === 0 && op.debtId) ? op : { ...op, sourceId: source }) };
+}
+
+function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
+  const next: FinanceState = { ...state, people: [...state.people], debts: [...state.debts], operations: [...state.operations], applied: [...state.applied, action.id], sources: [...state.sources] };
+  // Fuente del dinero de esta acción (la principal si no se elige otra).
+  const source = 'sourceId' in action && action.sourceId ? action.sourceId : MAIN_SOURCE_ID;
+  if ('sourceId' in action && action.type !== 'editSource' && action.type !== 'deleteSource')
+    ensure(state.sources.some(item => item.id === source), 'Elige una fuente existente.');
+  if (action.type === 'source' || action.type === 'editSource') {
+    const name = action.name.trim();
+    ensure(name, 'Escribe el nombre de la fuente.');
+    const sourceId = action.type === 'source' ? `source-${action.id}` : action.sourceId;
+    ensure(action.type === 'source' || state.sources.some(item => item.id === sourceId), 'No se encuentra la fuente.');
+    ensure(!sourceNameTaken(state, name, sourceId), `Ya tienes una fuente llamada «${name}». Usa otro nombre para no confundirlas.`);
+    if (action.type === 'source') {
+      ensure(Number.isFinite(Date.parse(action.createdAt)), 'No se pudo determinar la fecha de registro.');
+      next.sources.push({ id: sourceId, name, main: false, createdAt: action.createdAt });
+    } else next.sources = state.sources.map(item => item.id === sourceId ? { ...item, name } : item);
+    return next;
+  }
+  if (action.type === 'deleteSource') {
+    const target = state.sources.find(item => item.id === action.sourceId);
+    ensure(target, 'No se encuentra la fuente.');
+    ensure(!target.main, 'La fuente principal no se puede eliminar. Puedes cambiarle el nombre.');
+    ensure(!state.operations.some(op => sourceOf(op) === target.id), 'Esta fuente tiene movimientos (aunque estén anulados). Solo se elimina una fuente vacía.');
+    next.sources = state.sources.filter(item => item.id !== target.id);
+    return next;
+  }
+  if (action.type === 'balance') {
+    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
+    ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
+    ensure(Number.isSafeInteger(action.balance) && action.balance >= 0, 'Escribe el saldo real: cero o más.');
+    const diff = action.balance - sourceBalance(state, source);
+    ensure(diff !== 0, 'El saldo ya es ese: no hay nada que actualizar.');
+    next.operations.push({ id: `op-${action.id}`, commandId: action.id, kind: diff > 0 ? 'income' : 'expense', sourceId: source,
+      title: `Actualización de saldo a ${formatMoney(action.balance)}`, detail: action.detail.trim(), amount: Math.abs(diff), cash: diff,
+      effectiveDate: action.effectiveDate, recordedAt: action.recordedAt });
+    ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');
+    return next;
+  }
+  if (action.type === 'transfer') {
+    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
+    ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
+    ensure(action.title.trim(), 'Escribe un título o motivo.');
+    ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo.');
+    ensure(state.sources.some(item => item.id === action.fromSourceId) && state.sources.some(item => item.id === action.toSourceId), 'Elige las dos fuentes.');
+    ensure(action.fromSourceId !== action.toSourceId, 'Elige dos fuentes distintas.');
+    const base = { commandId: action.id, title: action.title.trim(), detail: action.detail.trim(), amount: action.amount, effectiveDate: action.effectiveDate, recordedAt: action.recordedAt };
+    next.operations.push({ ...base, id: `op-${action.id}-out`, kind: 'expense', sourceId: action.fromSourceId, cash: -action.amount },
+      { ...base, id: `op-${action.id}-in`, kind: 'income', sourceId: action.toSourceId, cash: action.amount });
+    return next;
+  }
   if (action.type === 'person') {
     ensure(action.name.trim(), 'Escribe el nombre de la persona o empresa.');
     next.people.push({ id: `person-${action.id}`, name: action.name.trim(), detail: action.detail.trim() });
@@ -249,7 +347,7 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
   if (action.type === 'editMoney') return applyEditMoney(state, next, action);
   if (action.type === 'offset') {
     ensure(state.people.some(person => person.id === action.personId), 'Selecciona una persona existente.');
-    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (AAAA-MM-DD).');
+    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
     ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
     ensure(action.title.trim(), 'Escribe un título o motivo.');
     const sides = [['receivable', 'r', action.receivable], ['payable', 'p', action.payable]] as const;
@@ -274,7 +372,7 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
     return next;
   }
   if (action.type === 'shared') {
-    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (AAAA-MM-DD).');
+    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
     ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
     ensure(action.title.trim(), 'Escribe un título o motivo.');
     ensure(Number.isSafeInteger(action.myShare) && action.myShare >= 0, 'Tu parte no puede ser negativa.');
@@ -308,7 +406,7 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
   }
   if (action.type === 'payment') {
     ensure(state.people.some(person => person.id === action.personId), 'Selecciona una persona existente.');
-    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (AAAA-MM-DD).');
+    ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
     ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
     ensure(action.title.trim(), 'Escribe un título o motivo.');
     const used = action.allocations.filter(item => item.amount !== 0);
@@ -331,7 +429,7 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
     return next;
   }
   ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo, en centavos.');
-  ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (AAAA-MM-DD).');
+  ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
   ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
   ensure(action.title.trim(), 'Escribe un título o motivo.');
   const base = { id: `op-${action.id}`, commandId: action.id, title: action.title.trim(), detail: action.detail.trim(), amount: action.amount,
@@ -347,11 +445,12 @@ export function applyFinanceAction(state: FinanceState, action: FinanceAction): 
     }
     if (action.kind === 'initial' || action.kind === 'income' || action.kind === 'expense') {
       ensure(!action.closure, 'Los movimientos directos de YO ya están realizados.');
-      next.operations.push({ ...base, personId, kind: action.kind, cash: action.kind === 'expense' ? -action.amount : action.amount });
+      const cash = action.withCash === false ? 0 : action.kind === 'expense' ? -action.amount : action.amount;
+      next.operations.push({ ...base, personId, kind: action.kind, cash });
     } else {
       ensure(!action.closure || action.closure === 'historical' || action.closure === 'cash', 'El cierre no es válido.');
       ensure(!action.closure || action.origin !== 'money', 'No combines un préstamo nuevo con un cierre: registra el pago o cobro desde su ficha. Para un histórico saldado, no afectes Mi dinero.');
-      ensure(!action.dueDate || validDate(action.dueDate), 'La fecha límite debe ser válida (AAAA-MM-DD).');
+      ensure(!action.dueDate || validDate(action.dueDate), 'La fecha límite debe ser válida (DD/MM/AAAA).');
       const debtId = `debt-${action.id}`;
       next.debts.push({ id: debtId, personId, title: base.title, direction: action.kind,
         mandatory: action.kind === 'payable' && action.mandatory, dueDate: action.dueDate || undefined, createdAt: action.recordedAt });
@@ -406,8 +505,8 @@ function applyEditDebt(state: FinanceState, next: FinanceState, action: Extract<
   ensure(opening, 'No se encuentra el registro inicial de la deuda.');
   ensure(action.title.trim(), 'Escribe el título de la deuda.');
   ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo.');
-  ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (AAAA-MM-DD).');
-  ensure(!action.dueDate || validDate(action.dueDate), 'La fecha límite debe ser válida (AAAA-MM-DD).');
+  ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (DD/MM/AAAA).');
+  ensure(!action.dueDate || validDate(action.dueDate), 'La fecha límite debe ser válida (DD/MM/AAAA).');
   ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
   const title = action.title.trim();
   const detail = action.detail.trim();
@@ -442,9 +541,10 @@ function applyEditMoney(state: FinanceState, next: FinanceState, action: Extract
   ensure(op, 'No se encuentra el movimiento.');
   ensure(moneyKinds.includes(op.kind), 'Solo se editan aquí el saldo inicial, los ingresos y los gastos.');
   ensure(isValid(op), 'Este movimiento está anulado.');
+  ensure(transferParts(state, op).length === 0, 'Una transferencia no se edita: anúlala y regístrala de nuevo.');
   ensure(action.title.trim(), 'Escribe un título.');
   ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo.');
-  ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (AAAA-MM-DD).');
+  ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (DD/MM/AAAA).');
   ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
   const title = action.title.trim();
   const detail = action.detail.trim();
@@ -455,7 +555,7 @@ function applyEditMoney(state: FinanceState, next: FinanceState, action: Extract
   ].filter((item): item is string => !!item);
   ensure(changes.length > 0 || action.amount !== op.amount, 'No hay cambios que guardar.');
   next.operations = state.operations.map(item => item.id !== op.id ? item : { ...item, title, detail, amount: action.amount,
-    effectiveDate: action.effectiveDate, cash: op.kind === 'expense' ? -action.amount : action.amount,
+    effectiveDate: action.effectiveDate, cash: op.cash === 0 ? 0 : op.kind === 'expense' ? -action.amount : action.amount,
     revisions: [...(item.revisions ?? []), { before: item.amount, after: action.amount, title: 'Edición',
       detail: [...changes, action.reason.trim()].filter(Boolean).join('. '), recordedAt: action.recordedAt }] });
   ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');

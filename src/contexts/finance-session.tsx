@@ -12,6 +12,7 @@ import { loadFinanceState, persistWrites, restoreAll } from '@/data/finance-repo
 import { planTransition } from '@/data/transition';
 import {
   applyFinanceAction,
+  emptyState,
   newId,
   type FinanceAction,
   type FinanceState,
@@ -39,10 +40,6 @@ const Session = createContext<SessionValue | null>(null);
 
 /** ID de un intento. El formulario lo conserva para que un reintento no duplique el registro. */
 export const sessionId = newId;
-
-function emptyState(): FinanceState {
-  return { people: [], debts: [], operations: [], applied: [] };
-}
 
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 

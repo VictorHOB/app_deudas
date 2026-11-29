@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { sessionId, useFinanceSession } from '@/contexts/finance-session';
-import { allocateInOrder, debtTotals, financeTotals, openDebtsFor, parseMoney, personTotals, type Direction, type FinanceAction } from '@/domain/finance';
+import { allocateInOrder, debtTotals, financeTotals, MAIN_SOURCE_ID, openDebtsFor, parseMoney, personTotals, sourceBalance, sourceNameTaken, sourceOf, type Direction, type FinanceAction } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, Surface, ui, useFinanceColors } from './finance-ui';
@@ -77,6 +77,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
   const [total, setTotal] = useState('');
   const [payer, setPayer] = useState<'me' | 'other'>('me');
   const [payerId, setPayerId] = useState('');
+  const [source, setSource] = useState(MAIN_SOURCE_ID);
   const nextKey = useRef(2);
   const [rows, setRows] = useState<Row[]>([{ key: 1, personId: initialPersonId ?? '', amount: '' }]);
 
@@ -99,7 +100,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
       if (used.some(row => !row.cents)) throw new Error('Escribe el importe de cada persona, o quítala del reparto.');
       if (myShare < 0) throw new Error(`Las partes suman ${formatMoney(othersSum)}, más que el total (${formatMoney(totalCents)}).`);
       return { type: 'shared', id, title, detail, effectiveDate: date, recordedAt: new Date().toISOString(),
-        payer: payer === 'me' ? 'me' : payerId, myShare, shares: used.map(row => ({ personId: row.personId, amount: row.cents })) };
+        payer: payer === 'me' ? 'me' : payerId, sourceId: payer === 'me' ? source : undefined, myShare, shares: used.map(row => ({ personId: row.personId, amount: row.cents })) };
     }, 'Gasto compartido guardado.', true);
   }
 
@@ -113,6 +114,7 @@ export function SharedExpenseForm({ header, initialPersonId, onCancel, onSaved }
       <Chip label="Yo, ahora" selected={payer === 'me'} onPress={() => setPayer('me')} />
       <Chip label="Otra persona" selected={payer === 'other'} onPress={() => setPayer('other')} />
     </ButtonGrid>
+    {payer === 'me' && <SourcePicker label="Sale de" value={source} onChange={setSource} />}
     {payer === 'other' && <Select label="Pagó" value={payerId} onChange={setPayerId}
       options={[{ value: '', label: 'Elige quién pagó' }, ...state.people.map(person => ({ value: person.id, label: person.name }))]} />}
 
@@ -229,39 +231,119 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
   </Surface>;
 }
 
-// ───────────── Cuadrar con mi saldo real ─────────────
-/** Escribe cuánto tienes de verdad: la diferencia se registra sola (gastos no registrados o ingreso). */
-export function AdjustForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: Saved }) {
+// ───────────── Fuentes de financiamiento ─────────────
+/** Selector de fuente. Con una sola fuente no se muestra: todo va a la principal. */
+export function SourcePicker({ label = 'Fuente', value, onChange, exclude }: { label?: string; value: string; onChange: (value: string) => void; exclude?: string }) {
+  const { state } = useFinanceSession();
+  if (state.sources.length < 2) return null;
+  return <Select label={label} value={value} onChange={onChange}
+    options={state.sources.filter(source => source.id !== exclude).map(source => ({ value: source.id, label: `${source.name} · ${formatMoney(sourceBalance(state, source.id))}` }))} />;
+}
+
+/** Nueva fuente o cambio de nombre. Una fuente vacía (que no sea la principal) se puede eliminar aquí. */
+export function SourceForm({ sourceId, onCancel, onSaved, onDeleted }: { sourceId?: string; onCancel: () => void; onSaved: Saved; onDeleted: (message: string) => void }) {
+  const { state, commit } = useFinanceSession();
+  const colors = useFinanceColors();
+  const { run, error, setError, saving } = useSubmit(onSaved);
+  const editing = state.sources.find(source => source.id === sourceId);
+  const [name, setName] = useState(editing?.name ?? '');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const taken = !!name.trim() && sourceNameTaken(state, name, editing?.id);
+  const removable = !!editing && !editing.main && !state.operations.some(op => sourceOf(op) === editing.id);
+  if (sourceId && !editing) return <Surface><Copy>No se encuentra la fuente.</Copy></Surface>;
+  return <Surface>
+    <Input label="Nombre de la fuente" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Ej.: Banco, Efectivo, Caja chica" />
+    {taken && <Copy variant="secondary" tone="danger">Ya tienes una fuente con ese nombre.</Copy>}
+    <Help>Una fuente es un lugar donde tienes dinero: una cuenta de banco, la cartera o una caja chica. Mi dinero es la suma de todas. Ejemplo: Banco $300 y Efectivo $50 dan Mi dinero $350.</Help>
+    {editing?.main && <Copy variant="secondary" tone="textSecondary">Es tu fuente principal: puedes cambiarle el nombre, pero no eliminarla.</Copy>}
+    <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => editing
+      ? { type: 'editSource', id, sourceId: editing.id, name }
+      : { type: 'source', id, name, createdAt: new Date().toISOString() }, editing ? 'Fuente actualizada.' : 'Fuente creada.', false)} />
+    {removable && (!confirmDelete
+      ? <ActionButton label="Eliminar esta fuente" variant="danger" onPress={() => setConfirmDelete(true)} />
+      : <View style={[styles.box, { borderColor: colors.danger }]}>
+        <Copy>Se eliminará «{editing.name}». No tiene movimientos, así que ningún saldo cambia.</Copy>
+        <ButtonGrid columns={2}>
+          <ActionButton label="Cancelar" disabled={saving} onPress={() => setConfirmDelete(false)} />
+          <ActionButton label="Eliminar" variant="dangerSolid" disabled={saving} onPress={async () => {
+            const failure = await commit({ type: 'deleteSource', id: sessionId(), sourceId: editing.id });
+            if (failure) { setError(failure); return; }
+            onDeleted('Fuente eliminada.');
+          }} />
+        </ButtonGrid>
+      </View>)}
+  </Surface>;
+}
+
+/** Actualizar saldo: escribes cuánto hay de verdad en la fuente y la diferencia se registra sola. */
+export function BalanceForm({ sourceId, onCancel, onSaved }: { sourceId?: string; onCancel: () => void; onSaved: Saved }) {
   const { state } = useFinanceSession();
   const { run, error, saving } = useSubmit(onSaved);
-  const current = financeTotals(state).current;
+  const [source, setSource] = useState(sourceId && state.sources.some(item => item.id === sourceId) ? sourceId : MAIN_SOURCE_ID);
   const [real, setReal] = useState('');
-  const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
   const [date, setDate] = useState(today);
+  const current = sourceBalance(state, source);
+  const name = state.sources.find(item => item.id === source)?.name ?? '';
   const target = real.trim() === '0' ? 0 : centsOrZero(real);
   const typed = real.trim() !== '' && (target > 0 || real.trim() === '0');
   const diff = typed ? target - current : 0;
-  const shownTitle = title || (diff < 0 ? 'Gastos no registrados' : 'Dinero no registrado');
   return <Surface>
-    <Copy variant="secondary">Según la app, Mi dinero es {formatMoney(current)}. Escribe lo que tienes de verdad (por ejemplo, lo que dice tu banco más el efectivo). La diferencia se registra sola, así no tienes que anotar cada gasto pequeño.</Copy>
-    <Copy variant="secondary" tone="accent">Consejo: primero corrige o anula los registros equivocados y cuadra al final. Si cuadras antes, esa corrección se contaría dos veces.</Copy>
-    <Input label="Dinero real hoy (USD)" value={real} onChangeText={setReal} keyboardType="decimal-pad" placeholder="0,00" />
+    <SourcePicker value={source} onChange={setSource} />
+    <Copy variant="secondary">Según la app, {name} tiene {formatMoney(current)}. Escribe el saldo real (lo que dice tu banco o lo que cuentas en efectivo). La diferencia se registra sola, así no tienes que anotar cada gasto pequeño.</Copy>
+    <Copy variant="secondary" tone="accent">Consejo: primero corrige o anula los registros equivocados y actualiza al final. Si actualizas antes, esa corrección se contaría dos veces.</Copy>
+    <Input label="Saldo real (USD)" value={real} onChangeText={setReal} keyboardType="decimal-pad" placeholder="0,00" />
     {typed && diff !== 0 && <>
-      <Input label="Título" value={shownTitle} onChangeText={setTitle} />
       <DateField label="Fecha" value={date} onChange={setDate} />
       <DetailField value={detail} onChange={setDetail} />
     </>}
     {typed && <Preview>
-      {diff === 0 ? <Copy tone="textSecondary">Coincide: no hay nada que cuadrar.</Copy>
-        : <Copy tone={diff > 0 ? 'income' : 'expense'}>{diff < 0 ? 'Gasto' : 'Ingreso'} de {formatMoney(Math.abs(diff))} · Mi dinero: {formatMoney(current)} → {formatMoney(target)}</Copy>}
+      {diff === 0 ? <Copy tone="textSecondary">Coincide: no hay nada que actualizar.</Copy> : <>
+        <Copy>Actualización de saldo a {formatMoney(target)}</Copy>
+        <Copy tone={diff > 0 ? 'income' : 'expense'}>{diff > 0 ? '+' : '−'}{formatMoney(Math.abs(diff))} · {name}: {formatMoney(current)} → {formatMoney(target)}</Copy>
+      </>}
     </Preview>}
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
-      if (!typed) throw new Error('Escribe cuánto dinero tienes de verdad.');
-      if (diff === 0) throw new Error('Coincide con Mi dinero: no hay nada que cuadrar.');
-      return { type: 'record', id, kind: diff < 0 ? 'expense' : 'income', title: shownTitle, detail, amount: Math.abs(diff),
-        origin: 'previous', mandatory: false, effectiveDate: date, recordedAt: new Date().toISOString() };
-    }, 'Saldo cuadrado.', true)} />
+      if (!typed) throw new Error('Escribe el saldo real.');
+      if (diff === 0) throw new Error('Coincide con el saldo de la app: no hay nada que actualizar.');
+      return { type: 'balance', id, sourceId: source, balance: target, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
+    }, 'Saldo actualizado.', true)} />
+  </Surface>;
+}
+
+/** Transferir entre fuentes: sale de una y entra en otra. Mi dinero no cambia. */
+export function TransferForm({ sourceId, onCancel, onSaved }: { sourceId?: string; onCancel: () => void; onSaved: Saved }) {
+  const { state } = useFinanceSession();
+  const { run, error, saving } = useSubmit(onSaved);
+  const [from, setFrom] = useState(sourceId && state.sources.some(item => item.id === sourceId) ? sourceId : MAIN_SOURCE_ID);
+  const [to, setTo] = useState(() => state.sources.find(item => item.id !== from)?.id ?? '');
+  const [amount, setAmount] = useState('');
+  const [title, setTitle] = useState('');
+  const [detail, setDetail] = useState('');
+  const [date, setDate] = useState(today);
+  const nameOf = (id: string) => state.sources.find(item => item.id === id)?.name ?? '';
+  const cents = centsOrZero(amount);
+  const shownTitle = title || (to ? `Transferencia · ${nameOf(from)} → ${nameOf(to)}` : 'Transferencia');
+  if (state.sources.length < 2) return <Surface>
+    <Copy>Para transferir necesitas al menos dos fuentes. Crea otra desde Inicio → Fuentes.</Copy>
+    <ActionButton label="Volver" onPress={onCancel} />
+  </Surface>;
+  return <Surface>
+    <SourcePicker label="Sale de" value={from} onChange={value => { setFrom(value); if (value === to) setTo(state.sources.find(item => item.id !== value)?.id ?? ''); }} />
+    <SourcePicker label="Entra en" value={to} onChange={setTo} exclude={from} />
+    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
+    <Input label="Título" value={shownTitle} onChangeText={setTitle} />
+    <DateField label="Fecha" value={date} onChange={setDate} />
+    <DetailField value={detail} onChange={setDetail} />
+    {cents > 0 && !!to && <Preview>
+      <Copy tone="expense">{nameOf(from)}: {formatMoney(sourceBalance(state, from))} → {formatMoney(sourceBalance(state, from) - cents)}</Copy>
+      <Copy tone="income">{nameOf(to)}: {formatMoney(sourceBalance(state, to))} → {formatMoney(sourceBalance(state, to) + cents)}</Copy>
+      <Copy tone="textSecondary">Mi dinero: sin cambio</Copy>
+    </Preview>}
+    <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
+      if (!to) throw new Error('Elige a qué fuente entra.');
+      return { type: 'transfer', id, fromSourceId: from, toSourceId: to, amount: parseMoney(amount), title: shownTitle, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
+    }, 'Transferencia guardada.', true)} />
   </Surface>;
 }
 
@@ -278,15 +360,15 @@ export function EditMoneyForm({ operationId, onCancel, onSaved }: { operationId:
   const [reason, setReason] = useState('');
   if (!op || !(op.kind === 'initial' || op.kind === 'income' || op.kind === 'expense')) return <Surface><Copy>Este movimiento no se puede editar aquí.</Copy></Surface>;
   const cents = centsOrZero(amount);
-  const delta = (op.kind === 'expense' ? -1 : 1) * (cents - op.amount);
+  const delta = op.cash === 0 ? 0 : (op.kind === 'expense' ? -1 : 1) * (cents - op.amount);
   return <Surface>
-    <Copy variant="secondary" tone="textSecondary">Editando un {moneyNames[op.kind]}.</Copy>
+    <Copy variant="secondary" tone="textSecondary">Editando un {moneyNames[op.kind]}{op.cash === 0 ? ' histórico (no cambia el saldo)' : ''}.</Copy>
     <Input label="Título" value={title} onChangeText={setTitle} />
     <Input label="Importe (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
     <DateField label="Fecha" value={date} onChange={setDate} />
     <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
     <DetailField value={reason} onChange={setReason} label="Motivo del cambio (opcional)" />
-    {cents > 0 && cents !== op.amount && <Preview>
+    {cents > 0 && cents !== op.amount && delta !== 0 && <Preview>
       <Copy tone={delta > 0 ? 'income' : 'expense'}>Mi dinero: {delta > 0 ? '+' : '−'}{formatMoney(Math.abs(delta))} → {formatMoney(financeTotals(state).current + delta)}</Copy>
     </Preview>}
     <Copy variant="secondary" tone="textSecondary">El historial guarda lo que cambias (antes → después).</Copy>

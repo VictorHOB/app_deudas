@@ -4,13 +4,13 @@
 
 App personal para llevar **deudas con personas cercanas** (lo que me deben y lo que debo) y un poco de **finanzas personales** ("Mi dinero"). Nombre oficial "Give and Take"; bajo el ícono "Give & Take". Idioma de la interfaz y de la documentación: **español** (Ecuador, USD).
 
-Versión actual: **2.1.0** (`app.json`). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
+Versión actual: **2.2.0** (`app.json`). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
 
 ## Cómo trabajamos (reglas del usuario)
 
 - **El usuario hace los commits.** Claude explica, propone y edita; no hace `git commit` ni `push` salvo que se le pida.
 - Al terminar, **informa con honestidad qué se verificó y qué no** (por ejemplo, "probado en web, no en Android").
-- Antes de dar algo por terminado: `npm run typecheck`, `npm run test:domain` y `npx expo lint`.
+- Antes de dar algo por terminado: `npm run typecheck` y `npm run test:domain`. Ojo: `npx expo lint` **instala ESLint por su cuenta** (no está configurado en el proyecto); no ejecutarlo sin que el usuario apruebe esa instalación.
 - Instalar paquetes **solo con `npx expo install <paquete>`** y avisando antes (sube el peso del APK y puede requerir un APK nuevo).
 - No subir ni versionar copias reales del usuario (`give-and-take-*.json`). Se leen solo para análisis.
 - Para cambios grandes: proponer primero, preguntar lo que no esté claro y avisar si algo es sobre-diseño.
@@ -63,9 +63,11 @@ Archivos `revision_*.tsx`, `navegacion.tsx`, `explore.tsx`, `people-repository.t
 - `amount` es la magnitud y `cash` el efecto con signo en Mi dinero. Mi dinero = suma de `cash` de los movimientos válidos.
 - `commandId` agrupa los movimientos de una sola acción. Con `applied` el mismo intento no se aplica dos veces.
 - **Anular** excluye del saldo; anula el grupo completo y se bloquea si deja algo incoherente. **Eliminar** solo borra lo ya anulado. **Editar deuda / Editar movimiento** guardan una revisión (antes → después).
-- Acciones: `person`, `editPerson`, `record`, `operate`, `mandatory`, `void`, `purge`, `payment` (repartido, `withCash`), `offset` (cruzar cuentas, cash 0, ambos lados suman igual), `shared` (gasto compartido), `editDebt`, `editMoney`.
+- Acciones: `person`, `editPerson`, `record` (ingreso/gasto con `withCash=false` = histórico, cash 0), `operate`, `mandatory`, `void`, `purge`, `payment` (repartido, `withCash`), `offset` (cruzar cuentas, cash 0, ambos lados suman igual), `shared` (gasto compartido), `editDebt`, `editMoney`, `source` / `editSource` / `deleteSource`, `balance` (actualizar saldo), `transfer`.
+- **Fuentes** (2.2): `Source` con una principal fija (`source-main`, renombrable, no eliminable; nombres únicos sin importar mayúsculas ni tildes). `sourceOf(op)`: sin `sourceId` = la principal. Mi dinero = suma de las fuentes. Una transferencia son dos movimientos income/expense del mismo `commandId` (`transferParts`) y no cuenta como entrada ni salida. «Saldo inicial» y «Cuadrar saldo» se sustituyeron por «Actualizar saldo» (título «Actualización de saldo a $X», importe = diferencia).
 - Reparto de pagos: por defecto, primero la deuda nombrada en el título o detalle y luego las más antiguas (`suggestAllocation`). Si el usuario toca deudas, se usa **su orden** (`allocateInOrder`): las primeras se saldan completas y la última recibe lo que sobra.
-- Términos de la interfaz (2.1): «Cruzar cuentas», «Cuadrar saldo», «Cobro/Pago sin dinero», «No · en especie o histórico».
+- Términos de la interfaz: «Cruzar cuentas», «Actualizar saldo», «Cobro/Pago sin dinero», «No · en especie o histórico», «Fuentes», «Transferir».
+- Fechas: se escriben DD/MM/AAAA (solo números, barras automáticas; `maskDay`/`parseDay`) o con el calendario; se guardan AAAA-MM-DD.
 
 ## Datos y actualizaciones
 
@@ -84,4 +86,4 @@ Ver la tabla en `APP_EXT/v2-entrega-2026-11-25.md`. Resumen:
 - Verificar en Android la cabecera nativa, el botón flotante, el selector de fecha, el teclado, el tema y los selectores de archivo.
 - Filtro de Movimientos (Movimientos · Deudas + "Ver anulados"), "Más acciones" en la ficha de deuda.
 - Compartir por WhatsApp, resumen mensual, opciones de Configuración, recordatorios, CSV, respaldo en Google, tamaño del APK.
-- **V3 · Cuentas** (Pichincha, Pacífico, Recargas, Caja chica): saldo por cuenta, transferencias, origen del dinero en cada registro, pestañas "Cuentas | Últimos movimientos" en Inicio. Por ahora, un abono a recargas se registra como gasto.
+- **V3 · Cuentas**: la base ya está en 2.2 (fuentes, saldo por fuente, transferencias, fuente en cada registro con dinero). Falta: pestañas "Cuentas | Últimos movimientos" en Inicio y el saldo de recargas con comisiones.

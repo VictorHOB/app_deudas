@@ -21,7 +21,8 @@ export function useUniverse() {
     openPerson: (id: string, from?: string) => go(`/persona/${id}`, { from }),
     openDebt: (id: string, from?: string) => go(`/deuda/${id}`, { from }),
     openOperation: (id: string, from?: string) => go(`/movimiento/${id}`, { from }),
-    openForm: (params: { kind: string; personId?: string; debtId?: string; operationId?: string }) => go('/registrar', params),
+    openSource: (id: string, from?: string) => go(`/fuente/${id}`, { from }),
+    openForm: (params: { kind: string; personId?: string; debtId?: string; operationId?: string; sourceId?: string }) => go('/registrar', params),
     openSettings: () => { if (!segments.includes('ajustes')) go('/ajustes'); },
   };
 }

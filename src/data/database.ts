@@ -81,6 +81,16 @@ const migrations: string[] = [
     type TEXT NOT NULL,
     applied_at TEXT NOT NULL
   );`,
+  // 3 · Fuentes de financiamiento. Los movimientos sin fuente pertenecen a la principal.
+  `CREATE TABLE sources (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    main INTEGER NOT NULL DEFAULT 0 CHECK (main IN (0, 1)),
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO sources (id, name, main, created_at) VALUES ('source-main', 'Principal', 1, '2026-11-29T00:00:00.000Z');
+  ALTER TABLE operations ADD COLUMN source_id TEXT REFERENCES sources(id) ON DELETE RESTRICT;
+  CREATE INDEX operations_by_source ON operations(source_id);`,
 ];
 
 /** Versión de esquema que esta app entiende (se guarda en cada copia de seguridad). */

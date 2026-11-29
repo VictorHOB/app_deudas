@@ -1,4 +1,4 @@
-import { debtTotals, financeTotals, type Debt, type FinanceState, type Operation, type OperationKind, type Person, type Revision } from '../domain/finance';
+import { debtTotals, financeTotals, mainSource, MAIN_SOURCE_ID, type Debt, type FinanceState, type Operation, type OperationKind, type Person, type Revision, type Source } from '../domain/finance';
 
 /**
  * Copia de seguridad completa en JSON. Pura (sin SQLite ni archivos): se prueba en Node.
@@ -61,6 +61,16 @@ export function parseBackup(raw: string, maxSchemaVersion: number): { state: Fin
     if (!isObject(item)) invalid(`persona ${index + 1}.`);
     return { id: text(item.id, 'id de persona'), name: text(item.name, 'nombre de persona'), detail: text(item.detail ?? '', 'detalle', false) };
   });
+  // Copias anteriores a las fuentes (esquema 1–2): solo existe la principal.
+  const sources: Source[] = Array.isArray(data.sources) ? data.sources.map((item, index) => {
+    if (!isObject(item)) invalid(`fuente ${index + 1}.`);
+    return { id: text(item.id, 'id de fuente'), name: text(item.name, 'nombre de fuente'), main: item.main === true, createdAt: text(item.createdAt, 'fecha de la fuente') };
+  }) : [mainSource()];
+  const sourceIds = new Set(sources.map(item => item.id));
+  if (sourceIds.size !== sources.length) invalid('hay fuentes con el mismo ID.');
+  const main = sources.filter(item => item.main);
+  if (main.length !== 1 || main[0].id !== MAIN_SOURCE_ID) invalid('falta la fuente principal.');
+
   const personIds = new Set(people.map(item => item.id));
   if (personIds.size !== people.length) invalid('hay personas con el mismo ID.');
 
@@ -91,15 +101,17 @@ export function parseBackup(raw: string, maxSchemaVersion: number): { state: Fin
         title: text(revision.title, 'motivo de corrección'), detail: text(revision.detail, 'detalle de corrección', false), recordedAt: text(revision.recordedAt, 'fecha de corrección') };
     }) : undefined;
     const voided = isObject(item.voided) ? { at: text(item.voided.at, 'fecha de anulación'), reason: text(item.voided.reason, 'motivo de anulación') } : undefined;
+    const sourceId = optionalText(item.sourceId, 'fuente del movimiento');
+    if (sourceId && !sourceIds.has(sourceId)) invalid(`el movimiento «${String(item.title)}» apunta a una fuente inexistente.`);
     const origin = item.origin === 'previous' || item.origin === 'money' || item.origin === 'credit' ? item.origin : undefined;
     return { id: text(item.id, 'id de movimiento'), commandId: text(item.commandId, 'comando'), debtId, personId: debtId ? undefined : personId, kind,
       title: text(item.title, 'título'), detail: text(item.detail ?? '', 'detalle', false), amount: cents(item.amount, 'importe', true), cash: cents(item.cash, 'efecto en dinero', false),
-      effectiveDate: text(item.effectiveDate, 'fecha'), recordedAt: text(item.recordedAt, 'fecha de registro'), origin, revisions: revisions?.length ? revisions : undefined, voided };
+      effectiveDate: text(item.effectiveDate, 'fecha'), recordedAt: text(item.recordedAt, 'fecha de registro'), origin, revisions: revisions?.length ? revisions : undefined, voided, sourceId };
   });
   if (new Set(operations.map(item => item.id)).size !== operations.length) invalid('hay movimientos con el mismo ID.');
   const applied = data.applied.map(item => text(item, 'comando aplicado'));
 
-  const state: FinanceState = { people, debts, operations, applied: [...new Set(applied)] };
+  const state: FinanceState = { people, debts, operations, applied: [...new Set(applied)], sources };
   for (const debt of debts) {
     const totals = debtTotals(state, debt.id);
     if (totals.pending < 0) invalid(`la deuda «${debt.title}» tiene más pagado que reconocido.`);

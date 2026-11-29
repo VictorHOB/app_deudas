@@ -1,4 +1,4 @@
-import type { Debt, FinanceAction, FinanceState, Operation, Person, Revision, Void } from '@/domain/finance';
+import type { Debt, FinanceAction, FinanceState, Operation, Person, Revision, Source, Void } from '@/domain/finance';
 
 /** Escritura atómica que lleva SQLite del estado anterior al siguiente. Sin dependencias de SQLite: se prueba en Node. */
 export type Write =
@@ -14,7 +14,10 @@ export type Write =
   | { type: 'void'; id: string; voided: Void }
   | { type: 'command'; id: string; actionType: FinanceAction['type']; appliedAt: string }
   | { type: 'deleteOperation'; id: string }
-  | { type: 'deleteDebt'; id: string };
+  | { type: 'deleteDebt'; id: string }
+  | { type: 'source'; source: Source }
+  | { type: 'sourceName'; id: string; name: string }
+  | { type: 'deleteSource'; id: string };
 
 function fail(message: string): never {
   throw new Error(`Cambio no soportado por el guardado: ${message}`);
@@ -37,6 +40,21 @@ export function planTransition(previous: FinanceState, next: FinanceState, actio
   for (const debt of previous.debts.filter(item => !remainingDebts.has(item.id))) {
     if (next.operations.some(op => op.debtId === debt.id)) fail(`deuda ${debt.id} eliminada con movimientos`);
     writes.push({ type: 'deleteDebt', id: debt.id });
+  }
+
+  // Fuentes: se crean y renombran; solo se borra una vacía y nunca la principal.
+  const sources = new Map(previous.sources.map(item => [item.id, item]));
+  const nextSources = new Set(next.sources.map(item => item.id));
+  for (const source of previous.sources.filter(item => !nextSources.has(item.id))) {
+    if (source.main) fail('fuente principal eliminada');
+    if (next.operations.some(op => op.sourceId === source.id)) fail(`fuente ${source.id} eliminada con movimientos`);
+    writes.push({ type: 'deleteSource', id: source.id });
+  }
+  for (const source of next.sources) {
+    const before = sources.get(source.id);
+    if (!before) writes.push({ type: 'source', source });
+    else if (before.name !== source.name) writes.push({ type: 'sourceName', id: source.id, name: source.name });
+    if (before && !same({ ...before, name: source.name }, source)) fail(`fuente ${source.id} modificada`);
   }
 
   const people = new Map(previous.people.map(item => [item.id, item]));

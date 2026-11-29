@@ -1,19 +1,20 @@
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useFinanceSession, sessionId } from '@/contexts/finance-session';
-import { allocateInOrder, debtTotals, financeTotals, openDebtsFor, parseMoney, suggestAllocation, type Direction, type FinanceAction, type Origin } from '@/domain/finance';
+import { allocateInOrder, debtTotals, financeTotals, MAIN_SOURCE_ID, openDebtsFor, parseMoney, suggestAllocation, transferParts, type Direction, type FinanceAction, type Origin } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { DateField } from './date-field';
-import { SharedExpenseForm } from './finance-forms-extra';
+import { SharedExpenseForm, SourcePicker } from './finance-forms-extra';
 
 export type FormTarget = {
-  kind: 'person' | 'editPerson' | 'record' | 'debt' | 'payment-in' | 'payment-out' | 'shared' | 'settle' | 'increase' | 'forgive' | 'correct' | 'reopen' | 'offset' | 'editDebt' | 'adjust' | 'editMoney';
-  personId?: string; debtId?: string; operationId?: string;
+  kind: 'person' | 'editPerson' | 'record' | 'income' | 'expense' | 'debt' | 'payment-in' | 'payment-out' | 'shared' | 'settle' | 'increase' | 'forgive' | 'correct' | 'reopen' | 'offset' | 'editDebt' | 'editMoney'
+    | 'source' | 'editSource' | 'balance' | 'transfer';
+  personId?: string; debtId?: string; operationId?: string; sourceId?: string;
 };
 type RecordType = 'money' | 'debt' | 'payment' | 'shared';
-type MoneyKind = 'income' | 'expense' | 'initial';
+type MoneyKind = 'income' | 'expense';
 /** ¿Se movió dinero al crear la deuda? loan = presté / me prestaron; none = ya existía o a crédito; settled = ya saldada antes. */
 type MoneyNow = 'loan' | 'none' | 'settled';
 
@@ -23,7 +24,7 @@ const asInput = (cents: number) => (cents ? String(cents / 100).replace('.', ','
 export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget; onCancel: () => void; onSaved: (message: string, createdPersonId?: string, undoCommand?: string) => void }) {
   const { state, commit } = useFinanceSession();
   const colors = useFinanceColors();
-  const isRecord = target.kind === 'record' || target.kind === 'debt' || target.kind === 'payment-in' || target.kind === 'payment-out' || target.kind === 'shared';
+  const isRecord = target.kind === 'record' || target.kind === 'income' || target.kind === 'expense' || target.kind === 'debt' || target.kind === 'payment-in' || target.kind === 'payment-out' || target.kind === 'shared';
   const debt = state.debts.find(item => item.id === target.debtId);
   const totals = debt ? debtTotals(state, debt.id) : undefined;
   const opening = state.operations.find(op => op.debtId === debt?.id && op.kind === 'opening');
@@ -31,8 +32,10 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
   // Registro general: tipo (fila 1) y subtipo (fila 2).
   const [type, setType] = useState<RecordType>(target.kind === 'debt' ? 'debt' : target.kind === 'shared' ? 'shared' : target.kind.startsWith('payment') ? 'payment' : 'money');
   // Cobro o pago: ¿entró o salió dinero ahora? No = en especie (un objeto, un favor) o un pago histórico ya incluido en tu saldo.
+  // En Mi dinero, No = histórico: queda anotado en la fuente sin cambiar su saldo.
   const [withCash, setWithCash] = useState(true);
-  const [moneyKind, setMoneyKind] = useState<MoneyKind>('expense');
+  const [moneyKind, setMoneyKind] = useState<MoneyKind>(target.kind === 'income' ? 'income' : 'expense');
+  const [source, setSource] = useState(target.sourceId && state.sources.some(item => item.id === target.sourceId) ? target.sourceId : MAIN_SOURCE_ID);
   const [direction, setDirection] = useState<Direction>(target.kind === 'payment-out' ? 'payable' : 'receivable');
   const [moneyNow, setMoneyNow] = useState<MoneyNow>('none');
   const [personId, setPersonId] = useState(target.personId ?? '');
@@ -101,12 +104,12 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
         if (cents > owed) throw new Error(`El importe supera todo lo que ${direction === 'receivable' ? 'te debe' : 'le debes'} (${formatMoney(owed)}).`);
         if (allocated !== cents) throw new Error(`El reparto suma ${formatMoney(allocated)} y el importe es ${formatMoney(cents)}. Ajusta los importes.`);
         action = { type: 'payment', id, personId, direction, title: effectiveTitle, detail, allocations: allocation.filter(item => item.amount > 0),
-          effectiveDate: date, recordedAt: new Date().toISOString(), withCash };
+          effectiveDate: date, recordedAt: new Date().toISOString(), withCash, sourceId: source };
         message = direction === 'receivable' ? 'Cobro guardado.' : 'Pago guardado.';
       } else {
         const value = parseMoney(amount);
-        const stamp = { id, effectiveDate: date, recordedAt: new Date().toISOString(), amount: value, title: effectiveTitle, detail };
-        if (isRecord && type === 'money') action = { ...stamp, type: 'record', kind: moneyKind, personId: personId || undefined, origin: 'previous', mandatory: false };
+        const stamp = { id, effectiveDate: date, recordedAt: new Date().toISOString(), amount: value, title: effectiveTitle, detail, sourceId: source };
+        if (isRecord && type === 'money') action = { ...stamp, type: 'record', kind: moneyKind, personId: personId || undefined, origin: 'previous', mandatory: false, withCash };
         else if (isRecord) action = { ...stamp, type: 'record', kind: direction,
           personId: newPerson ? undefined : personId || undefined, newPerson: newPerson ? { name, detail: '' } : undefined,
           origin: moneyNow === 'loan' ? 'money' : 'previous', closure: moneyNow === 'settled' ? 'historical' : undefined,
@@ -133,7 +136,7 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
   // Vista previa del efecto.
   const debtDirection = debt?.direction ?? direction;
   const cash = isRecord
-    ? type === 'money' ? (moneyKind === 'expense' ? -cents : cents)
+    ? type === 'money' ? (!withCash ? 0 : moneyKind === 'expense' ? -cents : cents)
       : type === 'payment' ? (!withCash ? 0 : direction === 'receivable' ? allocated : -allocated)
       : moneyNow === 'loan' ? (direction === 'receivable' ? -cents : cents) : 0
     : target.kind === 'settle' ? (!withCash ? 0 : debtDirection === 'receivable' ? cents : -cents)
@@ -142,7 +145,9 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
   const after = totals ? target.kind === 'settle' || target.kind === 'forgive' ? totals.pending - cents
     : target.kind === 'correct' ? totals.pending + cents - (opening?.amount ?? 0) : totals.pending + cents : null;
   const expanding = target.kind === 'increase' || target.kind === 'reopen';
-  const hints = isRecord && type === 'money' ? [...new Set(state.operations.filter(op => op.kind === moneyKind && !op.voided).map(op => op.title))].slice(0, 3)
+  // Sugerencias de título: gastos o ingresos anteriores, sin transferencias ni actualizaciones de saldo.
+  const hints = isRecord && type === 'money' ? [...new Set(state.operations.filter(op => op.kind === moneyKind && !op.voided && transferParts(state, op).length === 0
+    && !op.title.startsWith('Actualización de saldo')).map(op => op.title))].slice(0, 3)
     : isRecord && type === 'debt' ? [...new Set(state.debts.map(item => item.title))].slice(0, 3) : [];
 
   const typeChips = <ButtonGrid columns={2}>
@@ -169,10 +174,9 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
         <Copy variant="label" tone="textSecondary">TIPO</Copy>
         {typeChips}
         <Copy variant="label" tone="textSecondary">{type === 'money' ? 'QUÉ PASÓ' : type === 'debt' ? 'QUIÉN DEBE' : 'QUIÉN PAGÓ'}</Copy>
-        {type === 'money' && <ButtonGrid columns={3}>
-          <Chip label="Ingreso" selected={moneyKind === 'income'} onPress={() => setMoneyKind('income')} />
-          <Chip label="Gasto" selected={moneyKind === 'expense'} onPress={() => setMoneyKind('expense')} />
-          <Chip label="Saldo inicial" selected={moneyKind === 'initial'} onPress={() => setMoneyKind('initial')} />
+        {type === 'money' && <ButtonGrid columns={2}>
+          <Chip label="Entrada · ingreso" selected={moneyKind === 'income'} onPress={() => setMoneyKind('income')} />
+          <Chip label="Salida · gasto" selected={moneyKind === 'expense'} onPress={() => setMoneyKind('expense')} />
         </ButtonGrid>}
         {type !== 'money' && <ButtonGrid columns={2}>
           <Chip label={type === 'debt' ? 'Me deben' : 'Me pagaron'} selected={direction === 'receivable'} onPress={() => { setDirection('receivable'); setManualSplit(false); setOrder([]); }} />
@@ -233,6 +237,18 @@ export function FinanceForm({ target, onCancel, onSaved }: { target: FormTarget;
         <Copy variant="secondary" tone="accent">{withCash ? 'La deuda baja y el dinero cuenta en Mi dinero.'
           : 'La deuda baja sin tocar Mi dinero. Por ejemplo: te pagó con un objeto o un favor, o es un pago antiguo que ya estaba incluido en tu saldo. Anota qué fue en el detalle.'}</Copy>
       </>}
+      {isRecord && type === 'money' && <>
+        <Copy variant="label" tone="textSecondary">¿CAMBIA EL SALDO AHORA?</Copy>
+        <ButtonGrid columns={2}>
+          <Chip label="Sí" selected={withCash} onPress={() => setWithCash(true)} />
+          <Chip label="No · histórico" selected={!withCash} onPress={() => setWithCash(false)} />
+        </ButtonGrid>
+        <Copy variant="secondary" tone="accent">{withCash ? `El ${moneyKind === 'income' ? 'ingreso suma a' : 'gasto resta de'} la fuente y de Mi dinero.`
+          : 'Queda anotado en el historial sin cambiar el saldo. Sirve para copiar movimientos de tu banco que ya están incluidos en el saldo actual.'}</Copy>
+      </>}
+      {((isRecord && type === 'money') || (withCash && (target.kind === 'settle' || (isRecord && type === 'payment')))
+        || (isRecord && type === 'debt' && moneyNow === 'loan') || (expanding && origin === 'money'))
+        && <SourcePicker label={cash > 0 ? 'Entra en' : cash < 0 ? 'Sale de' : 'Fuente'} value={source} onChange={setSource} />}
       {target.kind !== 'correct' && <DateField label="Fecha" value={date} onChange={setDate} />}
       {showDetail
         ? <Input label={detailRequired ? 'Detalle · Explica el motivo' : 'Detalle (opcional)'} value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />

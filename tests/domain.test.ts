@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
-import { allocateInOrder, applyFinanceAction, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
+import { maskDay, parseDay } from '../src/domain/format';
+import { moneyOverview } from '../src/domain/money-overview';
+import { allocateInOrder, applyFinanceAction, emptyState, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
 function test(name: string, run: () => void) {
@@ -11,7 +13,7 @@ function test(name: string, run: () => void) {
   catch (error) { results.push({ name, ok: false, error: error instanceof Error ? error.message : String(error) }); }
 }
 
-const empty = (): FinanceState => ({ people: [], debts: [], operations: [], applied: [] });
+const empty = (): FinanceState => emptyState();
 const at = '2026-11-25T15:00:00.000Z';
 let counter = 0;
 const id = () => `t${++counter}`;
@@ -353,6 +355,95 @@ test('Editar movimiento de Mi dinero: saldo inicial 522,94 → 500; gasto cambia
   const lunch = apply(s, { ...action, id: id(), operationId: s.operations[1].id, title: 'Almuerzo', amount: 800 });
   assert.equal(financeTotals(lunch).current, 52294 - 800);
   assert.throws(() => apply(empty(), person('Ana'), record({ kind: 'receivable', amount: 100, personId: 'person-ana' }), { ...action, id: id(), operationId: 'x' }), /No se encuentra/);
+});
+
+// ───────────── Fuentes de financiamiento (2.2) ─────────────
+const newSource = (name: string): FinanceAction => ({ type: 'source', id: id(), name, createdAt: at });
+const balanceTo = (sourceId: string, balance: number): FinanceAction => ({ type: 'balance', id: id(), sourceId, balance, detail: '', effectiveDate: '2026-11-20', recordedAt: at });
+
+test('Actualizar saldo: de 100 a 150 registra +50 con «Actualización de saldo a $150,00»', () => {
+  let s = apply(empty(), record({ kind: 'income', amount: 10000 }));
+  s = apply(s, balanceTo(MAIN_SOURCE_ID, 15000));
+  const op = s.operations[s.operations.length - 1];
+  assert.equal(op.cash, 5000); assert.equal(op.kind, 'income'); assert.equal(op.sourceId, MAIN_SOURCE_ID);
+  assert.match(op.title, /^Actualización de saldo a \$\s?150,00$/);
+  s = apply(s, balanceTo(MAIN_SOURCE_ID, 12000));
+  assert.equal(s.operations[s.operations.length - 1].cash, -3000);
+  assert.equal(financeTotals(s).current, 12000);
+  assert.throws(() => apply(s, balanceTo(MAIN_SOURCE_ID, 12000)), /no hay nada que actualizar/);
+});
+
+test('Fuentes: nombre único (sin importar mayúsculas ni tildes); la principal no se elimina', () => {
+  let s = apply(empty(), newSource('Caja chica'));
+  const caja = s.sources[1].id;
+  assert.throws(() => apply(s, newSource('  CAJA  chíca ')), /Ya tienes una fuente/);
+  assert.throws(() => apply(s, { type: 'editSource', id: id(), sourceId: caja, name: 'principal' }), /Ya tienes una fuente/);
+  s = apply(s, { type: 'editSource', id: id(), sourceId: MAIN_SOURCE_ID, name: 'Banco' });
+  assert.equal(s.sources[0].name, 'Banco');
+  assert.throws(() => apply(s, { type: 'deleteSource', id: id(), sourceId: MAIN_SOURCE_ID }), /principal no se puede eliminar/);
+  const used = apply(s, record({ kind: 'expense', amount: 100, sourceId: caja }));
+  assert.throws(() => apply(used, { type: 'deleteSource', id: id(), sourceId: caja }), /tiene movimientos/);
+  const removed = apply(s, { type: 'deleteSource', id: id(), sourceId: caja });
+  assert.equal(removed.sources.length, 1);
+});
+
+test('Transferir: Banco 300 → Caja 50; Mi dinero igual y no cuenta como entrada ni salida', () => {
+  let s = apply(empty(), newSource('Caja'), record({ kind: 'income', amount: 30000 }));
+  const caja = s.sources[1].id;
+  const before = moneyOverview(s)[0].terms.map(term => term.amount);
+  s = apply(s, { type: 'transfer', id: id(), fromSourceId: MAIN_SOURCE_ID, toSourceId: caja, amount: 5000, title: 'Retiro', detail: '', effectiveDate: '2026-11-21', recordedAt: at });
+  assert.equal(sourceBalance(s, MAIN_SOURCE_ID), 25000); assert.equal(sourceBalance(s, caja), 5000);
+  assert.equal(financeTotals(s).current, 30000);
+  assert.deepEqual(moneyOverview(s)[0].terms.map(term => term.amount), before);
+  const leg = s.operations[s.operations.length - 1];
+  assert.equal(transferParts(s, leg).length, 2);
+  assert.throws(() => apply(s, { type: 'editMoney', id: id(), operationId: leg.id, title: 'x', detail: '', amount: 1, effectiveDate: '2026-11-21', reason: '', recordedAt: at }), /transferencia no se edita/);
+  s = apply(s, voidOp(leg.id));
+  assert.equal(sourceBalance(s, caja), 0); assert.equal(sourceBalance(s, MAIN_SOURCE_ID), 30000);
+  assert.throws(() => apply(s, { type: 'transfer', id: id(), fromSourceId: caja, toSourceId: caja, amount: 1, title: 'x', detail: '', effectiveDate: '2026-11-21', recordedAt: at }), /dos fuentes distintas/);
+});
+
+test('Histórico y fuente elegida: la entrada histórica no cambia el saldo; cobros y gastos compartidos van a su fuente', () => {
+  let s = apply(empty(), newSource('Caja'));
+  const caja = s.sources[1].id;
+  s = apply(s, record({ kind: 'income', amount: 4000, withCash: false, sourceId: caja }));
+  const historical = s.operations[0];
+  assert.equal(historical.cash, 0); assert.equal(historical.sourceId, caja); assert.equal(sourceBalance(s, caja), 0);
+  const edited = apply(s, { type: 'editMoney', id: id(), operationId: historical.id, title: 'Sueldo', detail: '', amount: 4500, effectiveDate: '2026-11-01', reason: '', recordedAt: at });
+  assert.equal(edited.operations[0].cash, 0);
+  s = apply(s, person('Ana'), record({ kind: 'receivable', amount: 2000, personId: 'person-ana', origin: 'money', sourceId: caja }));
+  assert.equal(sourceBalance(s, caja), -2000);
+  const debt = lastDebt(s);
+  s = apply(s, operate({ debtId: debt, kind: 'settle', amount: 2000, sourceId: MAIN_SOURCE_ID }));
+  assert.equal(sourceBalance(s, MAIN_SOURCE_ID), 2000); assert.equal(sourceBalance(s, caja), -2000);
+  s = apply(s, { type: 'shared', id: id(), title: 'Cena', detail: '', payer: 'me', myShare: 1000, shares: [{ personId: 'person-ana', amount: 1000 }], sourceId: caja, effectiveDate: '2026-11-22', recordedAt: at });
+  assert.equal(sourceBalance(s, caja), -4000);
+  assert.equal(financeTotals(s).current, sourceBalance(s, MAIN_SOURCE_ID) + sourceBalance(s, caja));
+  assert.throws(() => apply(s, record({ kind: 'expense', amount: 1, sourceId: 'no-existe' })), /fuente existente/);
+});
+
+test('Fuentes: plan de guardado y copias anteriores (sin fuentes) se importan en la principal', () => {
+  const create = newSource('Caja');
+  const s = apply(empty(), create);
+  assert.deepEqual(planTransition(empty(), s, create, at).map(w => w.type), ['source', 'command']);
+  const rename: FinanceAction = { type: 'editSource', id: id(), sourceId: MAIN_SOURCE_ID, name: 'Banco' };
+  assert.deepEqual(planTransition(s, apply(s, rename), rename, at).map(w => w.type), ['sourceName', 'command']);
+  const old = JSON.parse(JSON.stringify(createBackup(sampleState(), 2, at)));
+  delete old.data.sources;
+  old.data.operations.forEach((op: { sourceId?: string }) => { delete op.sourceId; });
+  const { state } = parseBackup(JSON.stringify(old), 3);
+  assert.deepEqual(state.sources.map(source => source.id), [MAIN_SOURCE_ID]);
+  assert.equal(sourceBalance(state, MAIN_SOURCE_ID), financeTotals(state).current);
+  const roundTrip = parseBackup(JSON.stringify(createBackup(s, 3, at)), 3).state;
+  assert.deepEqual(roundTrip.sources, s.sources);
+});
+
+test('Fecha escrita: DD/MM/AAAA con barras automáticas; fechas inexistentes se rechazan', () => {
+  assert.equal(maskDay('29112026'), '29/11/2026');
+  assert.equal(maskDay('2a9/1'), '29/1');
+  assert.equal(parseDay('29/11/2026'), '2026-11-29');
+  assert.equal(parseDay('31/02/2026'), '');
+  assert.equal(parseDay('29/11/20'), '');
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);
