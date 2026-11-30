@@ -5,7 +5,7 @@ import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
 import { maskDay, parseDay } from '../src/domain/format';
 import { moneyOverview } from '../src/domain/money-overview';
-import { allocateInOrder, applyFinanceAction, emptyState, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
+import { allocateInOrder, applyFinanceAction, creationPair, emptyState, isAdjustment, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
 function test(name: string, run: () => void) {
@@ -376,8 +376,8 @@ test('Actualizar saldo: de 100 a 150 registra +50 con «Actualización de saldo 
 test('Fuentes: nombre único (sin importar mayúsculas ni tildes); la principal no se elimina', () => {
   let s = apply(empty(), newSource('Caja chica'));
   const caja = s.sources[1].id;
-  assert.throws(() => apply(s, newSource('  CAJA  chíca ')), /Ya tienes una fuente/);
-  assert.throws(() => apply(s, { type: 'editSource', id: id(), sourceId: caja, name: 'principal' }), /Ya tienes una fuente/);
+  assert.throws(() => apply(s, newSource('  CAJA  chíca ')), /Ya hay una fuente/);
+  assert.throws(() => apply(s, { type: 'editSource', id: id(), sourceId: caja, name: 'principal' }), /Ya hay una fuente/);
   s = apply(s, { type: 'editSource', id: id(), sourceId: MAIN_SOURCE_ID, name: 'Banco' });
   assert.equal(s.sources[0].name, 'Banco');
   assert.throws(() => apply(s, { type: 'deleteSource', id: id(), sourceId: MAIN_SOURCE_ID }), /principal no se puede eliminar/);
@@ -444,6 +444,122 @@ test('Fecha escrita: DD/MM/AAAA con barras automáticas; fechas inexistentes se 
   assert.equal(parseDay('29/11/2026'), '2026-11-29');
   assert.equal(parseDay('31/02/2026'), '');
   assert.equal(parseDay('29/11/20'), '');
+});
+
+// ───────────── 2.3: gasto compartido sin dinero, ajustes de saldo, sin huérfanos ─────────────
+const sharedAction = (input: Partial<Extract<FinanceAction, { type: 'shared' }>>): FinanceAction => ({ type: 'shared', id: id(), title: 'Compra en línea', detail: '',
+  payer: 'me', myShare: 0, shares: [], effectiveDate: '2026-11-22', recordedAt: at, ...input });
+
+test('Gasto compartido sin dinero: Mi dinero igual, deudas «previous»; corregir no mueve el saldo y el cobro sí', () => {
+  let s = apply(empty(), person('Ana'), person('Luis'), record({ kind: 'income', amount: 10000 }));
+  const before = financeTotals(s).current;
+  s = apply(s, sharedAction({ myShare: 1000, shares: [{ personId: 'person-ana', amount: 2000 }, { personId: 'person-luis', amount: 3000 }], withCash: false }));
+  assert.equal(financeTotals(s).current, before);
+  const parts = sharedParts(s, s.operations[s.operations.length - 1].commandId);
+  assert.equal(parts.length, 3);
+  assert.ok(parts.filter(op => op.kind === 'opening').every(op => op.origin === 'previous' && op.cash === 0));
+  assert.equal(parts.find(op => op.kind === 'expense')?.cash, 0);
+  assert.equal(financeTotals(s).receivable, 5000);
+  const anaDebt = s.debts.find(debt => debt.personId === 'person-ana')!.id;
+  s = apply(s, operate({ debtId: anaDebt, kind: 'correct', amount: 2500 }));
+  assert.equal(financeTotals(s).current, before);
+  s = apply(s, operate({ debtId: anaDebt, kind: 'settle', amount: 2500 }));
+  assert.equal(financeTotals(s).current, before + 2500);
+});
+
+test('Gasto compartido: con la tarjeta de otra persona (pagó ella) y mi parte en 0', () => {
+  const s = apply(empty(), person('Ana'), person('Luis'), sharedAction({ payer: 'person-ana', myShare: 0, shares: [{ personId: 'person-luis', amount: 4000 }] }));
+  assert.equal(financeTotals(s).current, 0);
+  assert.equal(financeTotals(s).payable, 4000);
+  assert.equal(financeTotals(s).receivable, 4000);
+  assert.throws(() => apply(s, sharedAction({ payer: 'person-ana', shares: [{ personId: 'person-luis', amount: 1 }], withCash: false })), /otra persona/);
+  const mine = apply(empty(), person('Ana'), person('Luis'), sharedAction({ myShare: 0, shares: [{ personId: 'person-ana', amount: 1000 }, { personId: 'person-luis', amount: 1000 }] }));
+  assert.equal(financeTotals(mine).current, -2000);
+  assert.equal(sharedParts(mine, mine.operations[0].commandId).length, 2);
+});
+
+test('Actualizar saldo no cuenta como entrada ni salida y no se edita', () => {
+  let s = apply(empty(), record({ kind: 'income', amount: 10000 }));
+  s = apply(s, { type: 'balance', id: id(), sourceId: MAIN_SOURCE_ID, balance: 80000, detail: '', effectiveDate: '2026-11-20', recordedAt: at });
+  const adjust = s.operations[s.operations.length - 1];
+  assert.equal(adjust.purpose, 'adjust');
+  assert.ok(isAdjustment(adjust));
+  assert.equal(moneyOverview(s)[0].terms[0].amount, 10000);
+  assert.equal(financeTotals(s).current, 80000);
+  assert.throws(() => apply(s, { type: 'editMoney', id: id(), operationId: adjust.id, title: 'x', detail: '', amount: 1, effectiveDate: '2026-11-20', reason: '', recordedAt: at }), /actualización de saldo no se edita/);
+  const old = JSON.parse(JSON.stringify(createBackup(s, 3, at)));
+  old.data.operations.forEach((op: { purpose?: string }) => { delete op.purpose; });
+  assert.equal(parseBackup(JSON.stringify(old), 4).state.operations.filter(op => op.purpose === 'adjust').length, 1);
+  assert.equal(parseBackup(JSON.stringify(createBackup(s, 4, at)), 4).state.operations[1].purpose, 'adjust');
+});
+
+test('Una entrada o salida ya no lleva persona (sin movimientos huérfanos nuevos)', () => {
+  const s = apply(empty(), person('Ana'));
+  assert.throws(() => apply(s, record({ kind: 'expense', amount: 100, personId: 'person-ana' })), /no lleva persona/);
+  assert.throws(() => apply(s, record({ kind: 'income', amount: 100, newPerson: { name: 'Luis', detail: '' } })), /no lleva persona/);
+});
+
+// ───────────── 2.3: nueva deuda con dos ejes (¿mueve mi dinero? × ¿ya pagada?) ─────────────
+const debtWith = (kind: 'receivable' | 'payable', moved: boolean, paid: boolean, extra: Partial<Extract<FinanceAction, { type: 'record' }>> = {}) =>
+  record({ kind, amount: 1000, personId: 'person-pepe', origin: moved ? 'money' : 'previous', closure: paid ? 'cash' : undefined, ...extra });
+
+test('Nueva deuda: las 4 combinaciones en los dos sentidos dejan Mi dinero como se espera', () => {
+  const base = apply(empty(), person('Pepe'), record({ kind: 'income', amount: 10000 }));
+  const expected: Record<string, [number, number]> = { // [Mi dinero, pendiente]
+    'receivable-true-false': [9000, 1000], 'receivable-false-false': [10000, 1000], 'receivable-true-true': [10000, 0], 'receivable-false-true': [11000, 0],
+    'payable-true-false': [11000, 1000], 'payable-false-false': [10000, 1000], 'payable-true-true': [10000, 0], 'payable-false-true': [9000, 0],
+  };
+  for (const [key, [money, pending]] of Object.entries(expected)) {
+    const [kind, moved, paid] = key.split('-');
+    const s = apply(base, debtWith(kind as 'receivable' | 'payable', moved === 'true', paid === 'true'));
+    assert.equal(financeTotals(s).current, money, key);
+    assert.equal(debtTotals(s, lastDebt(s)).pending, pending, key);
+  }
+});
+
+test('Préstamo ya devuelto al registrar: no cuenta como entrada ni salida, misma fuente, se anula junto', () => {
+  let s = apply(empty(), person('Pepe'), newSource('Caja'), record({ kind: 'income', amount: 10000 }));
+  const caja = s.sources[1].id;
+  const before = moneyOverview(s)[0].terms.map(term => term.amount);
+  s = apply(s, debtWith('receivable', true, true, { sourceId: caja }));
+  const pair = creationPair(s, s.operations[s.operations.length - 1]);
+  assert.equal(pair.length, 2);
+  assert.ok(pair.every(op => op.sourceId === caja));
+  assert.equal(sourceBalance(s, caja), 0);
+  assert.deepEqual(moneyOverview(s)[0].terms.map(term => term.amount), before);
+  const paidCash = apply(empty(), person('Pepe'), debtWith('receivable', false, true));
+  assert.equal(moneyOverview(paidCash)[0].terms[0].amount, 1000);
+  s = apply(s, voidOp(pair[0].id));
+  assert.equal(financeTotals(s).current, 10000);
+  assert.ok(s.operations.filter(op => pair.some(part => part.id === op.id)).every(op => op.voided));
+});
+
+test('Nueva deuda ya pagada: fecha propia del pago, sin vencimiento ni obligatorio, «Corregir» remite a Editar deuda', () => {
+  const s = apply(empty(), person('Pepe'), debtWith('receivable', false, true, { effectiveDate: '2026-03-01', closedOn: '2026-11-29' }));
+  const close = s.operations.find(op => op.kind === 'settle')!;
+  assert.equal(close.effectiveDate, '2026-11-29');
+  assert.throws(() => apply(empty(), person('Pepe'), debtWith('receivable', false, true, { effectiveDate: '2026-03-01', closedOn: '2026-02-01' })), /fecha del pago/);
+  assert.throws(() => apply(empty(), person('Pepe'), debtWith('receivable', false, false, { closedOn: '2026-11-29' })), /fecha del pago/);
+  assert.throws(() => apply(empty(), person('Pepe'), debtWith('payable', false, true, { dueDate: '2026-12-01' })), /no lleva pago obligatorio ni vencimiento/);
+  assert.throws(() => apply(empty(), person('Pepe'), debtWith('receivable', true, false, { closure: 'historical' })), /también entra a Mi dinero/);
+  assert.throws(() => apply(s, operate({ debtId: lastDebt(s), kind: 'correct', amount: 1500 })), /Editar deuda/);
+  // Editar deuda: el pago con fecha propia conserva su fecha y su signo; sigue saldada.
+  const edited = apply(s, { type: 'editDebt', id: id(), debtId: lastDebt(s), title: 'Registro', detail: '', amount: 1500, effectiveDate: '2026-04-01', reason: '', recordedAt: at });
+  assert.equal(edited.operations.find(op => op.kind === 'settle')!.effectiveDate, '2026-11-29');
+  assert.equal(debtTotals(edited, lastDebt(edited)).pending, 0);
+  assert.equal(financeTotals(edited).current, 1500);
+});
+
+test('Deuda ya devuelta: editar el importe mantiene el par en neto 0; los históricos antiguos siguen en 0/0', () => {
+  let s = apply(empty(), person('Pepe'), debtWith('payable', true, true));
+  s = apply(s, { type: 'editDebt', id: id(), debtId: lastDebt(s), title: 'Registro', detail: '', amount: 2500, effectiveDate: '2026-11-01', reason: '', recordedAt: at });
+  assert.equal(financeTotals(s).current, 0);
+  assert.equal(creationPair(s, s.operations[0]).length, 2);
+  const old = apply(empty(), person('Pepe'), debtWith('receivable', false, true, { closure: 'historical' }));
+  assert.equal(financeTotals(old).current, 0);
+  assert.equal(debtTotals(old, lastDebt(old)).pending, 0);
+  const roundTrip = parseBackup(JSON.stringify(createBackup(s, 4, at)), 4).state;
+  assert.equal(financeTotals(roundTrip).current, 0);
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);

@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useAppTheme } from '@/contexts/app-theme';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useFinanceSession, sessionId } from '@/contexts/finance-session';
@@ -14,25 +14,16 @@ import { formatDay, formatLocalStamp, formatMoney } from '@/domain/format';
 import { Border, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
 import { FinanceForm, type FormTarget } from './finance-form';
-import { BalanceForm, EditDebtForm, EditMoneyForm, OffsetForm, SourceForm, TransferForm } from './finance-forms-extra';
+import { EditDebtForm, EditMoneyForm, OffsetForm, SourceForm } from './finance-forms-extra';
 import { DebtList, MovementAmount, OperationList, groupOf, kindLabelOf, personNameOf, sharedSummary, signed, sortedOperations, sourceNameOf, transferRoute } from './finance-lists';
 import { ActionButton, Badge, ButtonGrid, Chip, Copy, ErrorText, Help, InfoSheet, Input, LinkButton, ListRow, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { InteractivePressable } from './interactive-pressable';
 import { ScreenFrame } from './screen-frame';
+import { Balances, Metric, PersonCard, SourceCard } from './record-context';
 
 const normalized = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase();
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
 
-function Metric({ label, amount, tone = 'text' }: { label: string; amount: number; tone?: 'text' | 'income' | 'expense' | 'textSecondary' }) {
-  return <View style={{ flexGrow: 1, gap: Space.xxs }}><Copy variant="label" tone="textSecondary">{label}</Copy><Copy variant="result" tone={amount === 0 ? 'textSecondary' : tone}>{formatMoney(amount)}</Copy></View>;
-}
-function Balances({ receivable, payable }: { receivable: number; payable: number }) {
-  if (receivable === 0 && payable === 0) return <Badge label="Al día" tone="income" />;
-  return <View style={ui.row}>
-    {receivable > 0 && <Metric label="Me debe" amount={receivable} tone="income" />}
-    {payable > 0 && <Metric label="Le debo" amount={payable} tone="expense" />}
-  </View>;
-}
 function NotFound({ what }: { what: string }) {
   return <Surface><Copy>No se encuentra {what}. Puede que se haya eliminado.</Copy><ActionButton label="Volver" onPress={() => router.back()} /></Surface>;
 }
@@ -41,7 +32,7 @@ function NotFound({ what }: { what: string }) {
 export function HomeScreen() {
   const { state } = useFinanceSession();
   const recent = sortedOperations(state.operations.filter(op => !op.voided)).slice(0, 6);
-  return <ScreenFrame title="Inicio" fab={{}}>
+  return <ScreenFrame title="Inicio" register={{ kind: 'record' }}>
     <HomeOverview />
     <SourcesPanel />
     <Surface><Copy variant="section">Últimos movimientos</Copy><OperationList operations={recent} /></Surface>
@@ -203,17 +194,14 @@ export function SourceScreen() {
   const universe = useUniverse();
   const source = state.sources.find(item => item.id === id);
   if (!source) return <ScreenFrame title="Fuente" back={universe.title}><NotFound what="la fuente" /></ScreenFrame>;
-  const balance = sourceBalance(state, source.id);
   return <ScreenFrame title={source.name} subtitle={source.main ? 'Fuente principal' : 'Fuente'} back={universe.title}>
     <Surface>
-      <Copy variant="label" tone="textSecondary">SALDO</Copy>
-      <Copy variant="amount" tone={balance < 0 ? 'expense' : 'text'}>{formatMoney(balance)}</Copy>
-      <ButtonGrid columns={2}>
+      <SourceCard sourceId={source.id}><ButtonGrid columns={2}>
         <ActionButton label="Entrada" onPress={() => universe.openForm({ kind: 'income', sourceId: source.id })} />
         <ActionButton label="Salida" onPress={() => universe.openForm({ kind: 'expense', sourceId: source.id })} />
         <ActionButton label="Actualizar saldo" primary onPress={() => universe.openForm({ kind: 'balance', sourceId: source.id })} />
         {state.sources.length > 1 && <ActionButton label="Transferir" onPress={() => universe.openForm({ kind: 'transfer', sourceId: source.id })} />}
-      </ButtonGrid>
+      </ButtonGrid></SourceCard>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <LinkButton label="Editar fuente" onPress={() => universe.openForm({ kind: 'editSource', sourceId: source.id })} />
         <Help>«Actualizar saldo»: escribes el saldo real y se registra la diferencia (si tenías $100 y escribes $150, queda «Actualización de saldo a $150» con +$50). Una entrada o salida «histórica» queda anotada sin cambiar el saldo, por ejemplo para copiar los movimientos de tu banco.</Help>
@@ -234,7 +222,7 @@ export function PeopleScreen() {
   const [filter, setFilter] = useState('pending');
   const people = state.people.filter(item => normalized(`${item.name} ${item.detail}`).includes(normalized(query)))
     .filter(item => { const totals = personTotals(state, item.id); return filter === 'all' || totals.receivable > 0 || totals.payable > 0; });
-  return <ScreenFrame title="Personas" fab={{}}>
+  return <ScreenFrame title="Personas" register={{ kind: 'debt' }}>
     <ActionButton label="+ Nueva persona" onPress={() => universe.openForm({ kind: 'person' })} />
     <Input label="Buscar personas" value={query} onChangeText={setQuery} placeholder="Nombre, empresa o referencia" />
     <ButtonGrid columns={2}>
@@ -266,19 +254,19 @@ export function PersonScreen() {
   const totals = personTotals(state, person.id);
   const linked = state.debts.filter(item => item.personId === person.id);
   const ids = new Set(linked.map(item => item.id));
-  const hasOpen = totals.receivable > 0 || totals.payable > 0;
-  return <ScreenFrame title={person.name} subtitle={person.detail || undefined} back={universe.title} fab={{ personId: person.id }}>
+  const open = (kind: FormTarget['kind']) => universe.openForm({ kind, personId: person.id });
+  return <ScreenFrame title={person.name} subtitle={person.detail || undefined} back={universe.title} register={{ kind: 'debt', personId: person.id }}>
     <Surface>
-      <Balances receivable={totals.receivable} payable={totals.payable} />
-      {totals.receivable > 0 && totals.payable > 0 && <Copy variant="secondary">Balance: {formatMoney(totals.receivable - totals.payable)}</Copy>}
-      {hasOpen && <ButtonGrid columns={totals.receivable > 0 && totals.payable > 0 ? 2 : 1}>
-        <ActionButton label={totals.receivable > 0 ? 'Registrar cobro' : 'Registrar pago'} primary
-          onPress={() => universe.openForm({ kind: totals.receivable > 0 ? 'payment-in' : 'payment-out', personId: person.id })} />
-        {totals.receivable > 0 && totals.payable > 0 && <ActionButton label="Cruzar cuentas" onPress={() => universe.openForm({ kind: 'offset', personId: person.id })} />}
-      </ButtonGrid>}
+      <PersonCard personId={person.id}><ButtonGrid columns={2}>
+        <ActionButton label="Nueva deuda" onPress={() => open('debt')} />
+        <ActionButton label="Cobro" primary={totals.receivable > 0} onPress={() => open('payment-in')} />
+        <ActionButton label="Pago" primary={totals.receivable === 0 && totals.payable > 0} onPress={() => open('payment-out')} />
+        <ActionButton label="Gasto compartido" onPress={() => open('shared')} />
+      </ButtonGrid></PersonCard>
+      {totals.receivable > 0 && totals.payable > 0 && <ActionButton label="Cruzar cuentas" onPress={() => open('offset')} />}
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <LinkButton label="Editar persona" onPress={() => universe.openForm({ kind: 'editPerson', personId: person.id })} />
-        <Help>Lo que te debe y lo que le debes se muestran por separado. «Cruzar cuentas» descuenta uno del otro sin mover dinero: si te debe $20 y le debes $5, queda debiéndote $15. Un cobro o pago puede repartirse entre varias deudas.</Help>
+        <Help>Lo que me debe y lo que le debo se muestran por separado. «Cruzar cuentas» descuenta uno del otro sin mover dinero: si me debe $20 y le debo $5, queda debiéndome $15. Un cobro o pago puede repartirse entre varias deudas.</Help>
       </View>
     </Surface>
     <Surface><Copy variant="section">Deudas</Copy><DebtList debts={linked} hidePerson /></Surface>
@@ -303,7 +291,7 @@ export function MovementsScreen() {
   const pending = state.debts.filter(item => !debtVoided(state, item.id) && debtTotals(state, item.id).pending > 0)
     .filter(item => normalized(`${item.title} ${state.people.find(p => p.id === item.personId)?.name ?? ''}`).includes(search));
   const filters = [{ id: 'all', label: 'Todos' }, { id: 'cash', label: 'Con dinero' }, { id: 'nocash', label: 'Sin dinero' }, { id: 'pending', label: 'Deudas abiertas' }, { id: 'voided', label: `Anulados${voided.length ? ` (${voided.length})` : ''}` }];
-  return <ScreenFrame title="Movimientos" fab={{}}>
+  return <ScreenFrame title="Movimientos" register={{ kind: 'record' }}>
     <Input label="Buscar movimientos" value={query} onChangeText={setQuery} placeholder="Título, detalle o persona" />
     <ButtonGrid columns={3}>{filters.map(option => <Chip key={option.id} label={option.label} selected={filter === option.id}
       onPress={() => { setFilter(option.id); setConfirmPurge(false); setError(''); }} />)}</ButtonGrid>
@@ -410,8 +398,8 @@ export function OperationScreen() {
       {!operation.voided && <Copy variant="label" tone="textSecondary">{transfer ? 'Pasó de una fuente a otra · Mi dinero no cambia'
         : operation.cash === 0 ? 'No movió dinero' : `${(grouped ? groupCash : operation.cash) > 0 ? 'Entró a' : 'Salió de'} ${sourceNameOf(state, operation) ?? 'Mi dinero'}`}</Copy>}
       {shared && <View style={[styles.parts, { borderColor: surfaceBorder(colors) }]}>
-        <Copy variant="label" tone="textSecondary">GASTO COMPARTIDO · PAGÓ {shared.payer.toUpperCase()}</Copy>
-        <Copy variant="secondary">Tu parte: {formatMoney(shared.myShare)}{shared.payable ? ' (incluida en lo que debes)' : ''}</Copy>
+        <Copy variant="label" tone="textSecondary">GASTO COMPARTIDO · PAGÓ: {shared.payer.toUpperCase()}</Copy>
+        <Copy variant="secondary">Mi parte: {formatMoney(shared.myShare)}{shared.payable ? ' (incluida en lo que debo)' : ''}</Copy>
         {shared.owedToMe > 0 && <Copy variant="secondary">Cobrado {formatMoney(shared.collected)} de {formatMoney(shared.owedToMe)} · Falta {formatMoney(shared.owedToMe - shared.collected)}</Copy>}
       </View>}
       {transfer && <View style={{ gap: Space.xs }}>
@@ -427,7 +415,7 @@ export function OperationScreen() {
           const who = state.people.find(person => person.id === debt?.personId)?.name;
           const side = debt?.direction === 'receivable' ? 'Me debe' : 'Le debo';
           if (!debt) return <View key={part.id} style={[ui.row, { flexWrap: 'nowrap' }]}>
-            <View style={ui.grow}><Copy variant="secondary">Tu parte · gasto</Copy></View><Copy variant="secondary">{formatMoney(part.amount)}</Copy></View>;
+            <View style={ui.grow}><Copy variant="secondary">Mi parte · gasto</Copy></View><Copy variant="secondary">{formatMoney(part.amount)}</Copy></View>;
           const pending = debtTotals(state, debt.id).pending;
           return <ListRow key={part.id} label={`Abrir deuda: ${debt.title}`} onPress={() => universe.openDebt(debt.id, operation.title)}>
             <View style={[ui.row, { flexWrap: 'nowrap' }]}>
@@ -450,7 +438,7 @@ export function OperationScreen() {
       </View>)}
 
       {!operation.voided && mode === 'idle' && <>
-        {(operation.kind === 'initial' || operation.kind === 'income' || operation.kind === 'expense') && !transfer &&
+        {(operation.kind === 'initial' || operation.kind === 'income' || operation.kind === 'expense') && !transfer && operation.purpose !== 'adjust' &&
           <ActionButton label="Editar movimiento" onPress={() => universe.openForm({ kind: 'editMoney', operationId: operation.id })} />}
         <ActionButton label="Anular este movimiento" variant="danger" onPress={() => { setMode('void'); setError(''); }} />
         <Help label="¿Cuándo anular?">Anular es para registros equivocados: dejan de contar en los saldos. Después podrás eliminarlos definitivamente. Si de verdad te devolvieron dinero, registra un movimiento nuevo.</Help>
@@ -497,11 +485,21 @@ export function RecordScreen() {
   const { notify } = useFinanceSession();
   const universe = useUniverse();
   const target = { kind: (param(params.kind) || 'record') as FormTarget['kind'], personId: param(params.personId) || undefined, debtId: param(params.debtId) || undefined, operationId: param(params.operationId) || undefined, sourceId: param(params.sourceId) || undefined };
-  const title = target.kind === 'person' ? 'Nueva persona' : target.kind === 'editPerson' ? 'Editar persona' : target.kind === 'settle' ? 'Registrar cobro o pago' : target.kind === 'increase' ? 'Ampliar deuda'
+  const { state } = useFinanceSession();
+  const [live, setLive] = useState('');
+  const onTitle = useCallback((value: string) => setLive(value), []);
+  const settleDebt = state.debts.find(item => item.id === target.debtId);
+  const fixedSource = state.sources.find(item => item.id === target.sourceId);
+  const fixedPerson = state.people.find(item => item.id === target.personId);
+  const subtitle = fixedSource && ['income', 'expense', 'balance', 'transfer'].includes(target.kind) ? (fixedSource.main ? 'Fuente principal' : 'Fuente')
+    : fixedPerson && ['debt', 'payment-in', 'payment-out', 'shared'].includes(target.kind) ? fixedPerson.detail || undefined : undefined;
+  const title = live || (target.kind === 'person' ? 'Nueva persona' : target.kind === 'editPerson' ? 'Editar persona' : target.kind === 'settle' ? (settleDebt?.direction === 'payable' ? 'Registrar pago' : 'Registrar cobro') : target.kind === 'increase' ? 'Ampliar deuda'
     : target.kind === 'forgive' ? 'Perdonar parte' : target.kind === 'correct' ? 'Corregir importe' : target.kind === 'reopen' ? 'Reabrir deuda'
     : target.kind === 'offset' ? 'Cruzar cuentas' : target.kind === 'editDebt' ? 'Editar deuda' : target.kind === 'balance' ? 'Actualizar saldo' : target.kind === 'editMoney' ? 'Editar movimiento'
     : target.kind === 'source' ? 'Nueva fuente' : target.kind === 'editSource' ? 'Editar fuente' : target.kind === 'transfer' ? 'Transferir'
-    : target.kind === 'income' ? 'Entrada' : target.kind === 'expense' ? 'Salida' : 'Nuevo movimiento';
+    : target.kind === 'income' || target.kind === 'expense' || target.kind === 'record' ? `${target.kind === 'income' ? 'Entrada' : 'Salida'} · ${(fixedSource ?? state.sources[0])?.name ?? ''}`
+    : target.kind === 'debt' ? (fixedPerson ? `Nueva deuda con ${fixedPerson.name}` : 'Nueva deuda') : target.kind === 'payment-in' ? (fixedPerson ? `Cobro de ${fixedPerson.name}` : 'Cobro')
+    : target.kind === 'payment-out' ? (fixedPerson ? `Pago a ${fixedPerson.name}` : 'Pago') : target.kind === 'shared' ? 'Gasto compartido' : 'Nuevo movimiento');
   const saved = (message: string, createdPersonId?: string, undo?: string) => {
     notify(message, undo);
     // Persona nueva: se sustituye el formulario por su ficha (Atrás vuelve a donde estabas).
@@ -510,10 +508,6 @@ export function RecordScreen() {
   };
   if (target.kind === 'offset' && target.personId) return <ScreenFrame title={title} back="Cancelar">
     <OffsetForm personId={target.personId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'balance') return <ScreenFrame title={title} back="Cancelar">
-    <BalanceForm sourceId={target.sourceId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'transfer') return <ScreenFrame title={title} back="Cancelar">
-    <TransferForm sourceId={target.sourceId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
   if (target.kind === 'source' || target.kind === 'editSource') return <ScreenFrame title={title} back="Cancelar">
     <SourceForm sourceId={target.kind === 'editSource' ? target.sourceId : undefined} onCancel={() => router.back()} onSaved={saved}
       onDeleted={message => { notify(message); if (router.canDismiss()) router.dismissAll(); else router.back(); }} /></ScreenFrame>;
@@ -521,8 +515,8 @@ export function RecordScreen() {
     <EditMoneyForm operationId={target.operationId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
   if (target.kind === 'editDebt' && target.debtId) return <ScreenFrame title={title} back="Cancelar">
     <EditDebtForm debtId={target.debtId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  return <ScreenFrame title={title} back="Cancelar">
-    <FinanceForm target={target} onCancel={() => router.back()} onSaved={saved} />
+  return <ScreenFrame title={title} subtitle={subtitle} back="Cancelar">
+    <FinanceForm target={target} onCancel={() => router.back()} onSaved={saved} onTitle={onTitle} />
   </ScreenFrame>;
 }
 

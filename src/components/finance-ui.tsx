@@ -79,9 +79,9 @@ export function ButtonGrid({ children, columns }: { children: ReactNode; columns
 }
 
 /** Atajo pequeño de texto (p. ej. «Todo: $100»). Se distingue de un campo y de un botón. */
-export function LinkButton({ label, onPress }: { label: string; onPress: () => void }) {
+export function LinkButton({ label, onPress, accessibilityLabel }: { label: string; onPress: () => void; accessibilityLabel?: string }) {
   const colors = useFinanceColors();
-  return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+  return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
     hoverBackground={colors.hover} style={ui.link}>
     <Text style={[Typography.label, { color: colors.accent, textDecorationLine: 'underline' }]}>{label}</Text>
   </InteractivePressable>;
@@ -108,6 +108,27 @@ export function Badge({ label, tone = 'textSecondary' }: { label: string; tone?:
  * Ayuda contextual: el ⓘ abre un mensaje flotante de solo lectura anclado al icono.
  * No desplaza el contenido; se cierra tocando fuera, con «Entendido» o con Atrás.
  */
+/** Campo que no aplica con la opción elegida: se ve atenuado y no responde, pero conserva su sitio (nada salta). */
+export function Inactive({ when, children }: { when: boolean; children: ReactNode }) {
+  return <View pointerEvents={when ? 'none' : 'auto'} aria-disabled={when} accessibilityState={{ disabled: when }}
+    importantForAccessibility={when ? 'no-hide-descendants' : 'auto'} style={when ? { opacity: 0.45 } : undefined}>{children}</View>;
+}
+
+/**
+ * Nota que cambia con la opción elegida sin cambiar de alto: reserva el espacio del texto más largo,
+ * para que al tocar Sí / No lo de abajo no se mueva.
+ */
+export function StableNote({ texts, index, tone = 'accent' }: { texts: string[]; index: number; tone?: Tone }) {
+  const colors = useFinanceColors();
+  const longest = texts.reduce((best, text, at) => (text.length > texts[best].length ? at : best), 0);
+  return <View>
+    {texts.map((text, at) => <View key={at} pointerEvents="none" style={at === longest ? undefined : StyleSheet.absoluteFill}
+      aria-hidden={at !== index} accessibilityElementsHidden={at !== index} importantForAccessibility={at === index ? 'auto' : 'no-hide-descendants'}>
+      <Text style={[Typography.secondary, { color: colors[tone], opacity: at === index ? 1 : 0 }]}>{text}</Text>
+    </View>)}
+  </View>;
+}
+
 export function Help({ children, label = 'Cómo funciona' }: { children: ReactNode; label?: string }) {
   const colors = useFinanceColors();
   const { width, height } = useWindowDimensions();
@@ -155,16 +176,6 @@ export function InfoSheet({ visible, title, onClose, children }: { visible: bool
       <ScrollView contentContainerStyle={{ gap: Space.sm, paddingBottom: Space.lg }}>{children}</ScrollView>
     </View>
   </Modal>;
-}
-
-/** Botón flotante de acción principal (móvil): siempre a la vista, abajo a la derecha. */
-export function Fab({ label, onPress }: { label: string; onPress: () => void }) {
-  const colors = useFinanceColors();
-  return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-    style={[ui.fab, { backgroundColor: colors.accent, boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.3)' }]}>
-    <Text style={[Typography.section, { color: colors.onAccent, lineHeight: 24 }]}>+</Text>
-    <Text style={[Typography.secondary, { color: colors.onAccent, fontWeight: '700' }]}>{label}</Text>
-  </InteractivePressable>;
 }
 
 /** Aviso temporal inferior. Desaparece solo y no se arrastra a otras pantallas. */

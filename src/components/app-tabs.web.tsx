@@ -45,19 +45,6 @@ export default function AppTabs() {
   );
 }
 
-/** Web: «+ Registrar» en la barra (en móvil es un botón flotante). En la ficha de una persona, abre con esa persona. */
-function RegisterButton({ compact, pathname }: { compact: boolean; pathname: string }) {
-  const { scheme } = useAppTheme();
-  const colors = semanticPalette[scheme];
-  const base = pathname.startsWith('/personas') ? '/personas' : pathname.startsWith('/movimientos') ? '/movimientos' : '';
-  const personId = pathname.match(/\/persona\/([^/?]+)/)?.[1];
-  return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel="Registrar"
-    onPress={() => router.push({ pathname: `${base}/registrar`, params: personId ? { kind: 'debt', personId } : { kind: 'record' } } as unknown as Href)}
-    style={[styles.register, { backgroundColor: colors.accent, marginLeft: compact ? 2 : Space.sm }]}>
-    <Text style={[Typography.secondary, { color: colors.onAccent, fontWeight: '700' }]}>{compact ? '+' : '+ Registrar'}</Text>
-  </InteractivePressable>;
-}
-
 /**
  * Pestaña activa: relleno sólido con el tono de su universo y texto en negrita; inactivas: texto atenuado.
  * Volver a pulsar la pestaña activa regresa a la raíz de su pila; cambiar de pestaña conserva la ficha abierta.
@@ -109,7 +96,6 @@ export function CustomTabList(props: TabListProps) {
         }} /></View>
 
         {props.children}
-        <RegisterButton compact={compact} pathname={pathname} />
 
       </ThemedView>
     </View>
@@ -147,7 +133,6 @@ const styles = StyleSheet.create({
     marginRight: 0,
   },
   tabListCompact: { padding: Space.xs },
-  register: { minHeight: 40, minWidth: 40, borderRadius: Radius.capsule, paddingHorizontal: Space.sm, alignItems: 'center', justifyContent: 'center' },
   innerCompact: { paddingHorizontal: Space.xs, flexWrap: 'nowrap', gap: 2 },
   tabButtonCompact: { paddingHorizontal: Space.xs },
   tabContent: { flexDirection: 'row', alignItems: 'center', gap: Space.xs },

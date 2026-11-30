@@ -4,7 +4,7 @@
 
 App personal para llevar **deudas con personas cercanas** (lo que me deben y lo que debo) y un poco de **finanzas personales** ("Mi dinero"). Nombre oficial "Give and Take"; bajo el ícono "Give & Take". Idioma de la interfaz y de la documentación: **español** (Ecuador, USD).
 
-Versión actual: **2.2.0** (`app.json`). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
+Versión actual: **2.3.0** (`app.json`). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
 
 ## Cómo trabajamos (reglas del usuario)
 
@@ -44,11 +44,12 @@ src/contexts/
   app-theme.tsx + theme-storage(.web).ts  Tema Sistema/Claro/Oscuro (kv-store nativo; localStorage en web).
 src/components/
   finance-screens.tsx  Pantallas: Inicio, Configuración, Personas, Persona, Movimientos, Deuda, Movimiento, Registrar.
-  finance-form.tsx     Formulario general (Mi dinero / Nueva deuda / Pago de deuda / Gasto compartido, y acciones de una deuda).
+  finance-form.tsx     Formulario de registro por contexto (intent + scope) y acciones de una deuda. Título dinámico (onTitle).
+  record-context.tsx   Opciones por contexto (intentsFor), IntentGrid/ModeButton y cabeceras SourceCard/PersonCard que comparten ficha y formulario.
   finance-forms-extra.tsx  Gasto compartido, Cruzar cuentas, Cuadrar saldo, Editar deuda, Editar movimiento.
   finance-lists.tsx    Listas; agrupa registros de varias partes (groupOf: payment/offset/shared).
-  finance-ui.tsx       Sistema de UI (Copy, Surface, ActionButton, Chip, ButtonGrid, Help, InfoSheet, Toast, Fab, Input…).
-  screen-frame.tsx     Marco común (cabecera nativa / web, barra del universo, espacio extra para el teclado en móvil).
+  finance-ui.tsx       Sistema de UI (Copy, Surface, ActionButton, Chip, ButtonGrid, Help, InfoSheet, Toast, Input…).
+  screen-frame.tsx     Marco común: zona de identidad (‹ Volver, título, «+ Registrar» a la derecha; en nativo «+» en la cabecera), barra del universo, scroll arriba al enfocar, espacio para el teclado.
   app-tabs(.web).tsx   Pestañas: NativeTabs en nativo; Tabs propias en web (volver a tocar la pestaña activa = ir a su raíz).
 src/hooks/use-universe.ts  Universo actual (Inicio/Personas/Movimientos) y navegación (openPerson, openDebt, openForm…).
 src/app/          Rutas: (home), personas, movimientos; cada una con su Stack y persona/[id], deuda/[id], movimiento/[id], registrar, ajustes.
@@ -63,10 +64,13 @@ Archivos `revision_*.tsx`, `navegacion.tsx`, `explore.tsx`, `people-repository.t
 - `amount` es la magnitud y `cash` el efecto con signo en Mi dinero. Mi dinero = suma de `cash` de los movimientos válidos.
 - `commandId` agrupa los movimientos de una sola acción. Con `applied` el mismo intento no se aplica dos veces.
 - **Anular** excluye del saldo; anula el grupo completo y se bloquea si deja algo incoherente. **Eliminar** solo borra lo ya anulado. **Editar deuda / Editar movimiento** guardan una revisión (antes → después).
-- Acciones: `person`, `editPerson`, `record` (ingreso/gasto con `withCash=false` = histórico, cash 0), `operate`, `mandatory`, `void`, `purge`, `payment` (repartido, `withCash`), `offset` (cruzar cuentas, cash 0, ambos lados suman igual), `shared` (gasto compartido), `editDebt`, `editMoney`, `source` / `editSource` / `deleteSource`, `balance` (actualizar saldo), `transfer`.
-- **Fuentes** (2.2): `Source` con una principal fija (`source-main`, renombrable, no eliminable; nombres únicos sin importar mayúsculas ni tildes). `sourceOf(op)`: sin `sourceId` = la principal. Mi dinero = suma de las fuentes. Una transferencia son dos movimientos income/expense del mismo `commandId` (`transferParts`) y no cuenta como entrada ni salida. «Saldo inicial» y «Cuadrar saldo» se sustituyeron por «Actualizar saldo» (título «Actualización de saldo a $X», importe = diferencia).
+- Acciones: `person`, `editPerson`, `record` (entrada/salida con `withCash=false` = histórico, cash 0; ya no admite persona: sin movimientos huérfanos nuevos), `operate`, `mandatory`, `void`, `purge`, `payment` (repartido, `withCash`), `offset` (cruzar cuentas, cash 0, ambos lados suman igual), `shared` (gasto compartido; `withCash=false` con payer 'me' = sin dinero: gasto cash 0 y deudas origin 'previous'), `editDebt`, `editMoney`, `source` / `editSource` / `deleteSource`, `balance` (actualizar saldo), `transfer`.
+- **Fuentes** (2.2): `Source` con una principal fija (`source-main`, renombrable, no eliminable; nombres únicos sin importar mayúsculas ni tildes). `sourceOf(op)`: sin `sourceId` = la principal. Mi dinero = suma de las fuentes. Una transferencia son dos movimientos income/expense del mismo `commandId` (`transferParts`) y no cuenta como entrada ni salida. «Saldo inicial» y «Cuadrar saldo» se sustituyeron por «Actualizar saldo» (título «Actualización de saldo a $X», importe = diferencia, `purpose: 'adjust'` desde la migración 4: no cuenta como entrada ni salida y no se edita; `isAdjustment`).
 - Reparto de pagos: por defecto, primero la deuda nombrada en el título o detalle y luego las más antiguas (`suggestAllocation`). Si el usuario toca deudas, se usa **su orden** (`allocateInOrder`): las primeras se saldan completas y la última recibe lo que sobra.
-- Términos de la interfaz: «Cruzar cuentas», «Actualizar saldo», «Cobro/Pago sin dinero», «No · en especie o histórico», «Fuentes», «Transferir».
+- **Registrar por contexto** (2.3): Inicio, Movimientos y fuentes → Entrada · Salida · Actualizar saldo · Transferir; Personas y ficha de persona → Nueva deuda · Cobro · Pago · Gasto compartido. Desde Inicio, el enlace «¿Es con una persona?» cambia de ámbito. La ficha y el formulario comparten cabecera y orden de botones (misma posición). Textos de datos en **primera persona** («Mi parte», «Me deberán», «Le debo»).
+- **Estabilidad visual**: al escribir o tocar una opción, lo de abajo no debe moverse. Notas que cambian con Sí/No → `StableNote` (reserva el alto del texto más largo); estados y sugerencias con altura fija; la vista previa «AL GUARDAR» se ve desde el inicio.
+- **Nueva deuda** (2.3): dos preguntas independientes. «¿Salió de / Entró a mi dinero?» (Sí, presté · No, ya me debía) → origin money/previous; «¿Ya me pagó? / ¿Ya le pagué?» (Todavía no · Sí) → closure `cash` (el pago siempre con dinero) con fecha propia `closedOn`. Sí + ya pagada = par neto 0 (`creationPair`, «Devuelto al registrar»), no cuenta en Entró/Salió. `closure: historical` solo para datos anteriores. Una deuda ya pagada no lleva obligatorio ni vencimiento y su importe se cambia con «Editar deuda» (no «Corregir»).
+- Términos de la interfaz: «Cruzar cuentas», «Actualizar saldo», «Cobro/Pago sin dinero», «No · en especie o histórico», «Fuentes», «Transferir», «Entrada/Salida» (no Ingreso/Gasto), «Total del gasto».
 - Fechas: se escriben DD/MM/AAAA (solo números, barras automáticas; `maskDay`/`parseDay`) o con el calendario; se guardan AAAA-MM-DD.
 
 ## Datos y actualizaciones
@@ -83,7 +87,7 @@ Archivos `revision_*.tsx`, `navegacion.tsx`, `explore.tsx`, `people-repository.t
 ## Pendientes principales
 
 Ver la tabla en `APP_EXT/v2-entrega-2026-11-25.md`. Resumen:
-- Verificar en Android la cabecera nativa, el botón flotante, el selector de fecha, el teclado, el tema y los selectores de archivo.
+- Verificar en Android la cabecera nativa (con «+»), la alineación ficha → formulario, el selector de fecha, el teclado, el tema y los selectores de archivo.
 - Filtro de Movimientos (Movimientos · Deudas + "Ver anulados"), "Más acciones" en la ficha de deuda.
 - Compartir por WhatsApp, resumen mensual, opciones de Configuración, recordatorios, CSV, respaldo en Google, tamaño del APK.
 - **V3 · Cuentas**: la base ya está en 2.2 (fuentes, saldo por fuente, transferencias, fuente en cada registro con dinero). Falta: pestañas "Cuentas | Últimos movimientos" en Inicio y el saldo de recargas con comisiones.

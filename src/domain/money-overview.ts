@@ -1,12 +1,12 @@
-import { financeTotals, isValid, transferParts, type FinanceState } from './finance';
+import { creationPair, financeTotals, isAdjustment, isValid, transferParts, type FinanceState } from './finance';
 
 export type CalculationTerm = { label: string; amount: number; sign: '+' | '−' | '' };
 
 /** Desgloses de lectura: no crean operaciones ni compensan los pendientes entre sí. */
 export function moneyOverview(state: FinanceState) {
   const totals = financeTotals(state);
-  // Una transferencia entre fuentes no es entrada ni salida de Mi dinero.
-  const valid = state.operations.filter(op => isValid(op) && transferParts(state, op).length === 0);
+  // Ni una transferencia, ni una actualización de saldo, ni un préstamo ya devuelto al registrarlo son entradas o salidas.
+  const valid = state.operations.filter(op => isValid(op) && !isAdjustment(op) && transferParts(state, op).length === 0 && creationPair(state, op).length === 0);
   const income = valid.reduce((sum, op) => sum + Math.max(0, op.cash), 0);
   const expense = valid.reduce((sum, op) => sum + Math.max(0, -op.cash), 0);
   const otherPayments = totals.payable - totals.mandatory;

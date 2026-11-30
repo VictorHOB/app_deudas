@@ -20,6 +20,8 @@ export type Operation = {
   revisions?: Revision[]; voided?: Void;
   /** Fuente de financiamiento donde entró o salió el dinero. Sin valor = la principal (registros anteriores a las fuentes). */
   sourceId?: string;
+  /** 'adjust' = «Actualizar saldo»: un ingreso o gasto por la diferencia que no cuenta como entrada ni salida. */
+  purpose?: 'adjust';
 };
 /** Fuente de financiamiento (banco, cartera, caja chica). Siempre existe la principal: se puede renombrar, no eliminar. */
 export type Source = { id: string; name: string; main: boolean; createdAt: string };
@@ -32,7 +34,7 @@ export type FinanceAction =
   /** Corrige el nombre o el detalle de una persona existente (su ID e historial no cambian). */
   | { type: 'editPerson'; id: string; personId: string; name: string; detail: string }
   /** withCash=false en un ingreso o gasto: histórico, queda anotado sin cambiar el saldo. */
-  | (Stamp & FromSource & { type: 'record'; kind: 'initial' | 'income' | 'expense' | Direction; personId?: string; newPerson?: { name: string; detail: string }; title: string; detail: string; amount: number; origin: Origin; mandatory: boolean; dueDate?: string; closure?: 'historical' | 'cash'; withCash?: boolean })
+  | (Stamp & FromSource & { type: 'record'; kind: 'initial' | 'income' | 'expense' | Direction; personId?: string; newPerson?: { name: string; detail: string }; title: string; detail: string; amount: number; origin: Origin; mandatory: boolean; dueDate?: string; closure?: 'historical' | 'cash'; closedOn?: string; withCash?: boolean })
   /** withCash=false en un cobro/pago: se saldó sin dinero (en especie, intercambio o histórico). */
   | (Stamp & FromSource & { type: 'operate'; debtId: string; kind: 'settle' | 'increase' | 'forgive' | 'correct'; title: string; detail: string; amount: number; origin: Origin; reopen: boolean; withCash?: boolean })
   | { type: 'mandatory'; id: string; debtId: string; value: boolean }
@@ -55,7 +57,8 @@ export type FinanceAction =
    * Gasto compartido: un total repartido entre varias personas y, opcionalmente, yo.
    * payer 'me': lo pagué yo ahora (sale de Mi dinero); si no, el ID de quien lo pagó (le debo el total menos su propia parte).
    */
-  | (Stamp & FromSource & { type: 'shared'; title: string; detail: string; payer: 'me' | string; myShare: number; shares: { personId: string; amount: number }[] })
+  /** withCash=false con payer 'me': histórico o con dinero ya descontado; nada cambia Mi dinero. */
+  | (Stamp & FromSource & { type: 'shared'; title: string; detail: string; payer: 'me' | string; myShare: number; shares: { personId: string; amount: number }[]; withCash?: boolean })
   /** Edita la deuda sobre su registro inicial: importe, fecha, título, detalle y vencimiento. Queda constancia en el historial. */
   | { type: 'editDebt'; id: string; debtId: string; title: string; detail: string; amount: number; effectiveDate: string; dueDate?: string; reason: string; recordedAt: string }
   /** Elimina definitivamente movimientos ya anulados (no afectan ningún saldo). */
@@ -63,6 +66,21 @@ export type FinanceAction =
 export type Allocation = { debtId: string; amount: number };
 
 /** La fuente principal: existe siempre (la crea la migración 3), se puede renombrar y no se elimina. */
+/**
+ * Préstamo ya devuelto al registrarlo: salida de dinero al crear la deuda y su pago en el mismo registro (neto 0).
+ * Como una transferencia, no cuenta como entrada ni salida de Mi dinero.
+ */
+export function creationPair(state: FinanceState, op: Operation): Operation[] {
+  if (!op.debtId || (op.kind !== 'opening' && op.kind !== 'settle')) return [];
+  const parts = state.operations.filter(item => item.commandId === op.commandId && item.debtId === op.debtId && (item.kind === 'opening' || item.kind === 'settle'));
+  const opening = parts.find(item => item.kind === 'opening');
+  const close = parts.find(item => item.kind === 'settle');
+  return parts.length === 2 && opening?.origin === 'money' && !!close && opening.cash !== 0 && opening.cash + close.cash === 0 ? parts : [];
+}
+
+/** «Actualizar saldo» (y el «Saldo inicial» de versiones anteriores): ajustes que no son entradas ni salidas. */
+export const isAdjustment = (op: Operation) => op.purpose === 'adjust' || op.kind === 'initial';
+
 export const MAIN_SOURCE_ID = 'source-main';
 export const mainSource = (): Source => ({ id: MAIN_SOURCE_ID, name: 'Principal', main: true, createdAt: '2026-11-29T00:00:00.000Z' });
 export const emptyState = (): FinanceState => ({ people: [], debts: [], operations: [], applied: [], sources: [mainSource()] });
@@ -254,7 +272,7 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
     ensure(name, 'Escribe el nombre de la fuente.');
     const sourceId = action.type === 'source' ? `source-${action.id}` : action.sourceId;
     ensure(action.type === 'source' || state.sources.some(item => item.id === sourceId), 'No se encuentra la fuente.');
-    ensure(!sourceNameTaken(state, name, sourceId), `Ya tienes una fuente llamada «${name}». Usa otro nombre para no confundirlas.`);
+    ensure(!sourceNameTaken(state, name, sourceId), `Ya hay una fuente llamada «${name}». Usa otro nombre para no confundirlas.`);
     if (action.type === 'source') {
       ensure(Number.isFinite(Date.parse(action.createdAt)), 'No se pudo determinar la fecha de registro.');
       next.sources.push({ id: sourceId, name, main: false, createdAt: action.createdAt });
@@ -275,7 +293,7 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
     ensure(Number.isSafeInteger(action.balance) && action.balance >= 0, 'Escribe el saldo real: cero o más.');
     const diff = action.balance - sourceBalance(state, source);
     ensure(diff !== 0, 'El saldo ya es ese: no hay nada que actualizar.');
-    next.operations.push({ id: `op-${action.id}`, commandId: action.id, kind: diff > 0 ? 'income' : 'expense', sourceId: source,
+    next.operations.push({ id: `op-${action.id}`, commandId: action.id, kind: diff > 0 ? 'income' : 'expense', sourceId: source, purpose: 'adjust',
       title: `Actualización de saldo a ${formatMoney(action.balance)}`, detail: action.detail.trim(), amount: Math.abs(diff), cash: diff,
       effectiveDate: action.effectiveDate, recordedAt: action.recordedAt });
     ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');
@@ -375,7 +393,8 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
     ensure(validDate(action.effectiveDate), 'La fecha del movimiento debe ser válida (DD/MM/AAAA).');
     ensure(Number.isFinite(Date.parse(action.recordedAt)), 'No se pudo determinar la fecha de registro.');
     ensure(action.title.trim(), 'Escribe un título o motivo.');
-    ensure(Number.isSafeInteger(action.myShare) && action.myShare >= 0, 'Tu parte no puede ser negativa.');
+    ensure(Number.isSafeInteger(action.myShare) && action.myShare >= 0, 'Mi parte no puede ser negativa.');
+    ensure(action.payer === 'me' || action.withCash !== false, 'Si pagó otra persona, Mi dinero ya no cambia: no hace falta marcarlo sin dinero.');
     const shares = action.shares.filter(item => item.amount !== 0);
     ensure(shares.length > 0, 'Añade al menos una persona con su parte.');
     ensure(new Set(shares.map(item => item.personId)).size === shares.length, 'Cada persona puede aparecer una sola vez en el reparto.');
@@ -392,8 +411,10 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
       next.operations.push({ ...base, id: `op-${action.id}-${key}`, debtId, kind: 'opening', origin, amount, cash: cashFor(direction, origin, amount) });
     };
     if (action.payer === 'me') {
-      if (action.myShare > 0) next.operations.push({ ...base, id: `op-${action.id}-me`, kind: 'expense', amount: action.myShare, cash: -action.myShare });
-      shares.forEach((item, index) => open(String(index + 1), item.personId, 'receivable', item.amount, 'money'));
+      // Sin dinero: mi parte queda como gasto histórico y lo que me deben, como deuda que ya existía.
+      const withCash = action.withCash !== false;
+      if (action.myShare > 0) next.operations.push({ ...base, id: `op-${action.id}-me`, kind: 'expense', amount: action.myShare, cash: withCash ? -action.myShare : 0 });
+      shares.forEach((item, index) => open(String(index + 1), item.personId, 'receivable', item.amount, withCash ? 'money' : 'previous'));
     } else {
       ensure(state.people.some(person => person.id === action.payer), 'Elige quién pagó.');
       const payerShare = shares.find(item => item.personId === action.payer)?.amount ?? 0;
@@ -445,11 +466,16 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
     }
     if (action.kind === 'initial' || action.kind === 'income' || action.kind === 'expense') {
       ensure(!action.closure, 'Los movimientos directos de YO ya están realizados.');
+      ensure(action.kind === 'initial' || (!personId && !action.newPerson), 'Una entrada o salida no lleva persona: registra una deuda, un cobro o un pago.');
       const cash = action.withCash === false ? 0 : action.kind === 'expense' ? -action.amount : action.amount;
       next.operations.push({ ...base, personId, kind: action.kind, cash });
     } else {
       ensure(!action.closure || action.closure === 'historical' || action.closure === 'cash', 'El cierre no es válido.');
-      ensure(!action.closure || action.origin !== 'money', 'No combines un préstamo nuevo con un cierre: registra el pago o cobro desde su ficha. Para un histórico saldado, no afectes Mi dinero.');
+      // Dinero al crearla (origin) × ya pagada (closure 'cash', siempre con dinero). 'historical' (sin dinero) queda para datos anteriores.
+      ensure(!(action.closure === 'historical' && action.origin === 'money'), 'Si salió dinero al prestar y ya me lo devolvieron, ese pago también entra a Mi dinero.');
+      ensure(!action.closure || (!action.mandatory && !action.dueDate), 'Una deuda ya pagada no lleva pago obligatorio ni vencimiento.');
+      ensure(!action.closedOn || (!!action.closure && validDate(action.closedOn) && action.closedOn >= action.effectiveDate),
+        'La fecha del pago debe ser válida (DD/MM/AAAA) y no anterior a la de la deuda.');
       ensure(!action.dueDate || validDate(action.dueDate), 'La fecha límite debe ser válida (DD/MM/AAAA).');
       const debtId = `debt-${action.id}`;
       next.debts.push({ id: debtId, personId, title: base.title, direction: action.kind,
@@ -458,9 +484,10 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
       if (action.closure) {
         const received = action.kind === 'receivable';
         const historical = action.closure === 'historical';
-        next.operations.push({ ...base, id: `${base.id}-close`, debtId, kind: 'settle',
-          title: historical ? received ? 'Cobro histórico' : 'Pago histórico' : received ? 'Cobro recibido' : 'Pago realizado',
-          detail: historical ? 'Ya estaba saldado al registrarlo. Sin efecto en Mi dinero.' : 'Saldado al registrar la apertura.',
+        const returned = action.origin === 'money';
+        next.operations.push({ ...base, id: `${base.id}-close`, debtId, kind: 'settle', effectiveDate: action.closedOn || base.effectiveDate,
+          title: historical ? received ? 'Cobro histórico' : 'Pago histórico' : returned ? received ? 'Me lo devolvió' : 'Lo devolví' : received ? 'Cobro recibido' : 'Pago realizado',
+          detail: historical ? 'Ya estaba saldado al registrarlo. Sin efecto en Mi dinero.' : returned ? 'Préstamo ya devuelto al registrarlo: salió y volvió.' : 'Saldado al registrar la deuda.',
           cash: historical ? 0 : received ? action.amount : -action.amount });
       }
     }
@@ -472,6 +499,8 @@ function applyAction(state: FinanceState, action: FinanceAction): FinanceState {
     if (action.kind === 'correct') {
       const opening = state.operations.find(op => op.debtId === debt.id && op.kind === 'opening');
       ensure(opening, 'No se encuentra la apertura.');
+      ensure(!state.operations.some(op => op.commandId === opening.commandId && op.debtId === debt.id && op.kind === 'settle' && isValid(op)),
+        'Esta deuda se registró ya pagada: cambia el importe con «Editar deuda», que ajusta también su pago.');
       ensure(action.detail.trim(), 'Explica el motivo de la corrección en Detalle.');
       ensure(action.amount !== opening.amount, 'El importe correcto es igual al actual: no hay nada que corregir.');
       ensure(totals.total - opening.amount + action.amount >= totals.closed,
@@ -525,11 +554,13 @@ function applyEditDebt(state: FinanceState, next: FinanceState, action: Extract<
       cash: cashFor(debt.direction, op.origin ?? 'previous', action.amount),
       revisions: [...(op.revisions ?? []), { before: op.amount, after: action.amount, title: 'Edición',
         detail: [...changes, action.reason.trim()].filter(Boolean).join('. '), recordedAt: action.recordedAt }] };
-    if (twin && op.id === twin.id) return { ...op, amount: action.amount, effectiveDate: action.effectiveDate,
+    // El pago del mismo registro sigue a la fecha de la deuda solo si tenía la misma.
+    if (twin && op.id === twin.id) return { ...op, amount: action.amount, effectiveDate: twin.effectiveDate === opening.effectiveDate ? action.effectiveDate : op.effectiveDate,
       cash: op.cash === 0 ? 0 : Math.sign(op.cash) * action.amount };
     return op;
   });
   next.debts = state.debts.map(item => item.id === debt.id ? { ...item, title, dueDate } : item);
+  ensure(!twin || twin.effectiveDate === opening.effectiveDate || twin.effectiveDate >= action.effectiveDate, 'La deuda no puede empezar después de su pago.');
   ensure(debtTotals(next, debt.id).pending >= 0, 'No puedes poner un importe menor que lo ya pagado, cobrado o perdonado.');
   ensure(Object.values(financeTotals(next)).every(Number.isSafeInteger), 'El saldo supera el límite numérico.');
   return next;
@@ -542,6 +573,7 @@ function applyEditMoney(state: FinanceState, next: FinanceState, action: Extract
   ensure(moneyKinds.includes(op.kind), 'Solo se editan aquí el saldo inicial, los ingresos y los gastos.');
   ensure(isValid(op), 'Este movimiento está anulado.');
   ensure(transferParts(state, op).length === 0, 'Una transferencia no se edita: anúlala y regístrala de nuevo.');
+  ensure(op.purpose !== 'adjust', 'Una actualización de saldo no se edita: anúlala y vuelve a actualizar el saldo.');
   ensure(action.title.trim(), 'Escribe un título.');
   ensure(Number.isSafeInteger(action.amount) && action.amount > 0, 'El importe debe ser positivo.');
   ensure(validDate(action.effectiveDate), 'La fecha debe ser válida (DD/MM/AAAA).');

@@ -2,13 +2,13 @@ import { useContext } from 'react';
 import { View } from 'react-native';
 
 import { useFinanceSession } from '@/contexts/finance-session';
-import { debtTotals, debtVoided, sharedParts, sourceOf, transferParts, type Debt, type FinanceState, type Operation } from '@/domain/finance';
+import { creationPair, debtTotals, debtVoided, sharedParts, sourceOf, transferParts, type Debt, type FinanceState, type Operation } from '@/domain/finance';
 import { formatDay, formatMoney } from '@/domain/format';
 import { useUniverse } from '@/hooks/use-universe';
 import { Badge, Copy, ListRow, ui } from './finance-ui';
 import { ScreenTitle } from './screen-frame';
 
-const kindLabels: Record<Operation['kind'], string> = { initial: 'Saldo inicial', income: 'Ingreso', expense: 'Gasto', opening: 'Inicio de la deuda', increase: 'Ampliación', settle: 'Cobro / Pago', forgive: 'Perdón de deuda' };
+const kindLabels: Record<Operation['kind'], string> = { initial: 'Saldo inicial', income: 'Entrada', expense: 'Salida', opening: 'Inicio de la deuda', increase: 'Ampliación', settle: 'Cobro / Pago', forgive: 'Perdón de deuda' };
 export const signed = (cents: number) => `${cents > 0 ? '+' : '−'}${formatMoney(Math.abs(cents))}`;
 
 export function personNameOf(state: FinanceState, op: Operation) {
@@ -22,14 +22,16 @@ export function sourceNameOf(state: FinanceState, op: Operation) {
 }
 export function kindLabelOf(state: FinanceState, op: Operation) {
   if (transferParts(state, op).length) return 'Transferencia';
-  if ((op.kind === 'income' || op.kind === 'expense') && op.cash === 0) return `${kindLabels[op.kind]} histórico`;
+  if (op.purpose === 'adjust') return 'Actualización de saldo';
+  if ((op.kind === 'income' || op.kind === 'expense') && op.cash === 0) return `${kindLabels[op.kind]} histórica`;
+  if (op.kind === 'settle' && creationPair(state, op).length) return 'Devuelto al registrar';
   if (op.kind !== 'settle') return kindLabels[op.kind];
   return state.debts.find(item => item.id === op.debtId)?.direction === 'receivable' ? 'Cobro' : 'Pago';
 }
 export type GroupKind = 'single' | 'payment' | 'offset' | 'shared' | 'transfer';
 /**
  * Registro de varias partes hecho en una sola acción: un cobro/pago repartido, un cruce de cuentas
- * (cobros y pagos sin dinero a la vez) o un gasto compartido (varias deudas y, quizá, tu gasto).
+ * (cobros y pagos sin dinero a la vez) o un gasto compartido (varias deudas y, quizá, mi gasto).
  */
 export function groupOf(state: FinanceState, op: Operation): { kind: GroupKind; parts: Operation[] } {
   const transfer = transferParts(state, op);
@@ -48,7 +50,7 @@ export function groupOf(state: FinanceState, op: Operation): { kind: GroupKind; 
 }
 export const paymentParts = (state: FinanceState, op: Operation) => groupOf(state, op).parts;
 
-/** Resumen de un gasto compartido: quién pagó, lo que te deben, lo que debes y tu parte. */
+/** Resumen de un gasto compartido: quién pagó, lo que me deben, lo que debo y mi parte. */
 export function sharedSummary(state: FinanceState, parts: Operation[]) {
   const debtOf = (op: Operation) => state.debts.find(debt => debt.id === op.debtId);
   const payable = parts.find(op => op.kind === 'opening' && debtOf(op)?.direction === 'payable');

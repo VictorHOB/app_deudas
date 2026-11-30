@@ -7,7 +7,7 @@ type DebtRow = { id: string; person_id: string | null; title: string; direction:
 type OperationRow = {
   id: string; command_id: string; debt_id: string | null; person_id: string | null; kind: OperationKind;
   title: string; detail: string; amount: number; cash: number; effective_date: string; recorded_at: string;
-  origin: Origin | null; voided_at: string | null; void_reason: string | null; source_id: string | null;
+  origin: Origin | null; voided_at: string | null; void_reason: string | null; source_id: string | null; purpose: 'adjust' | null;
 };
 type SourceRow = { id: string; name: string; main: number; created_at: string };
 type RevisionRow = { operation_id: string; before_amount: number; after_amount: number; title: string; detail: string; recorded_at: string };
@@ -43,6 +43,7 @@ export async function loadFinanceState(): Promise<FinanceState> {
     revisions: revisions.get(row.id),
     voided: row.voided_at && row.void_reason !== null ? { at: row.voided_at, reason: row.void_reason } : undefined,
     sourceId: row.source_id ?? undefined,
+    purpose: row.purpose ?? undefined,
   }));
   const sources: Source[] = sourceRows.map(row => ({ id: row.id, name: row.name, main: row.main === 1, createdAt: row.created_at }));
 
@@ -77,10 +78,10 @@ export async function persistWrites(writes: Write[]): Promise<void> {
         case 'operation': {
           const op = write.operation;
           await database.runAsync(
-            `INSERT INTO operations (id, command_id, debt_id, person_id, kind, title, detail, amount, cash, effective_date, recorded_at, origin, source_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            `INSERT INTO operations (id, command_id, debt_id, person_id, kind, title, detail, amount, cash, effective_date, recorded_at, origin, source_id, purpose)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             op.id, op.commandId, op.debtId ?? null, op.debtId ? null : op.personId ?? null, op.kind, op.title, op.detail,
-            op.amount, op.cash, op.effectiveDate, op.recordedAt, op.origin ?? null, op.sourceId ?? null);
+            op.amount, op.cash, op.effectiveDate, op.recordedAt, op.origin ?? null, op.sourceId ?? null, op.purpose ?? null);
           break;
         }
         case 'debtEdit':
@@ -153,10 +154,10 @@ export async function restoreAll(state: FinanceState): Promise<void> {
         debt.id, debt.personId ?? null, debt.title, debt.direction, debt.mandatory ? 1 : 0, debt.dueDate ?? null, debt.createdAt);
     for (const op of state.operations) {
       await database.runAsync(
-        `INSERT INTO operations (id, command_id, debt_id, person_id, kind, title, detail, amount, cash, effective_date, recorded_at, origin, voided_at, void_reason, source_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO operations (id, command_id, debt_id, person_id, kind, title, detail, amount, cash, effective_date, recorded_at, origin, voided_at, void_reason, source_id, purpose)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         op.id, op.commandId, op.debtId ?? null, op.debtId ? null : op.personId ?? null, op.kind, op.title, op.detail, op.amount, op.cash,
-        op.effectiveDate, op.recordedAt, op.origin ?? null, op.voided?.at ?? null, op.voided?.reason ?? null, op.sourceId ?? null);
+        op.effectiveDate, op.recordedAt, op.origin ?? null, op.voided?.at ?? null, op.voided?.reason ?? null, op.sourceId ?? null, op.purpose ?? null);
       for (const revision of op.revisions ?? [])
         await database.runAsync('INSERT INTO operation_revisions (operation_id, before_amount, after_amount, title, detail, recorded_at) VALUES (?, ?, ?, ?, ?, ?);',
           op.id, revision.before, revision.after, revision.title, revision.detail, revision.recordedAt);

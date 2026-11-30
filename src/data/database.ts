@@ -91,6 +91,11 @@ const migrations: string[] = [
   INSERT INTO sources (id, name, main, created_at) VALUES ('source-main', 'Principal', 1, '2026-11-29T00:00:00.000Z');
   ALTER TABLE operations ADD COLUMN source_id TEXT REFERENCES sources(id) ON DELETE RESTRICT;
   CREATE INDEX operations_by_source ON operations(source_id);`,
+  // 4 · Actualización de saldo marcada: no cuenta como entrada ni salida. Las de 2.2 se reconocen por su título.
+  `ALTER TABLE operations ADD COLUMN purpose TEXT CHECK (purpose IS NULL OR purpose = 'adjust');
+  UPDATE operations SET purpose = 'adjust'
+   WHERE debt_id IS NULL AND person_id IS NULL AND kind IN ('income', 'expense') AND substr(title, 1, 25) = 'Actualización de saldo a '
+     AND (SELECT COUNT(*) FROM operations AS other WHERE other.command_id = operations.command_id) = 1;`,
 ];
 
 /** Versión de esquema que esta app entiende (se guarda en cada copia de seguridad). */

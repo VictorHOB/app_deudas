@@ -104,10 +104,21 @@ export function parseBackup(raw: string, maxSchemaVersion: number): { state: Fin
     const sourceId = optionalText(item.sourceId, 'fuente del movimiento');
     if (sourceId && !sourceIds.has(sourceId)) invalid(`el movimiento «${String(item.title)}» apunta a una fuente inexistente.`);
     const origin = item.origin === 'previous' || item.origin === 'money' || item.origin === 'credit' ? item.origin : undefined;
+    if (item.purpose !== undefined && item.purpose !== null && item.purpose !== 'adjust') invalid(`propósito del movimiento ${index + 1}.`);
+    const purpose = item.purpose === 'adjust' ? 'adjust' as const : undefined;
+    if (purpose && !(kind === 'income' || kind === 'expense')) invalid(`el movimiento «${String(item.title)}» no puede ser una actualización de saldo.`);
     return { id: text(item.id, 'id de movimiento'), commandId: text(item.commandId, 'comando'), debtId, personId: debtId ? undefined : personId, kind,
       title: text(item.title, 'título'), detail: text(item.detail ?? '', 'detalle', false), amount: cents(item.amount, 'importe', true), cash: cents(item.cash, 'efecto en dinero', false),
-      effectiveDate: text(item.effectiveDate, 'fecha'), recordedAt: text(item.recordedAt, 'fecha de registro'), origin, revisions: revisions?.length ? revisions : undefined, voided, sourceId };
+      effectiveDate: text(item.effectiveDate, 'fecha'), recordedAt: text(item.recordedAt, 'fecha de registro'), origin, revisions: revisions?.length ? revisions : undefined, voided, sourceId, purpose };
   });
+  // Copias anteriores al esquema 4: las actualizaciones de saldo se reconocían solo por su título.
+  if ((json.schemaVersion as number) < 4) {
+    const parts = new Map<string, number>();
+    operations.forEach(op => parts.set(op.commandId, (parts.get(op.commandId) ?? 0) + 1));
+    operations.forEach(op => {
+      if (!op.debtId && !op.personId && (op.kind === 'income' || op.kind === 'expense') && op.title.startsWith('Actualización de saldo a ') && parts.get(op.commandId) === 1) op.purpose = 'adjust';
+    });
+  }
   if (new Set(operations.map(item => item.id)).size !== operations.length) invalid('hay movimientos con el mismo ID.');
   const applied = data.applied.map(item => text(item, 'comando aplicado'));
 
