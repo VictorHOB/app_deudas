@@ -1,7 +1,4 @@
-import { Stack } from 'expo-router';
+import { TabStack } from '@/components/tab-stack';
 
-// Cada pestaña tiene su propia pila: al cambiar de pestaña se conserva la ficha abierta;
-// al volver a tocar la pestaña activa, la pila regresa a su pantalla inicial.
-export default function TabStack() {
-  return <Stack screenOptions={{ headerShown: false }} />;
-}
+// Cada pestaña tiene su propia pila. Al salir de la pestaña vuelve a su pantalla inicial (regla 2.3b).
+export default TabStack;

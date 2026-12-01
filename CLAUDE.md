@@ -4,7 +4,7 @@
 
 App personal para llevar **deudas con personas cercanas** (lo que me deben y lo que debo) y un poco de **finanzas personales** ("Mi dinero"). Nombre oficial "Give and Take"; bajo el ícono "Give & Take". Idioma de la interfaz y de la documentación: **español** (Ecuador, USD).
 
-Versión actual: **2.3.0** (`app.json`). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
+Versión actual: **2.3b** (en `app.json`: 2.3.1). La 2.3a (2.3.0, commit `fd5a991`) está guardada en `APP_EXT/VISUALES 2.3a` (código y capturas). Las entregas se nombran 2.3a, 2.3b…; `app.json` sigue con números (2.3.0, 2.3.1…). Expo SDK 58 · React Native 0.88 · TypeScript · expo-router · expo-sqlite.
 
 ## Cómo trabajamos (reglas del usuario)
 
@@ -21,6 +21,8 @@ Versión actual: **2.3.0** (`app.json`). Expo SDK 58 · React Native 0.88 · Typ
 `../../APP_EXT/` (es decir, `App_deudas/APP_EXT`) guarda decisiones, revisiones y entregas. Leer antes de cambios grandes:
 
 - `v2-entrega-2026-11-25.md`: **estado más reciente**, con V2, simplificación, casos reales, 2.1 y la tabla de pendientes.
+- `revision-4-familiar-2026-12-01.md`: 2.3b (iconos, botón flotante, ordenar/filtrar, pestañas a la raíz, tono), con el consejo y lo pendiente.
+- `versiones-y-retroalimentacion.md`: comentarios de **otras personas** por versión (desde la 2.3), con análisis, calificación y estado. Los del autor no van aquí.
 - `v1-entrega-2026-11-25.md`: persistencia SQLite y anulación.
 - `cabeceras-movimientos-y-ciclo-de-vida.md`: modelo deuda/movimiento, anular/eliminar/corregir.
 - `revision-nielsen-interactividad-2026-11-25.md`, `revision-2-simplificacion-2026-11-26.md`.
@@ -33,6 +35,7 @@ src/domain/       Reglas puras (sin React ni SQLite). Se prueban en Node.
   finance.ts      Tipos, acciones y motor applyFinanceAction. Importes en CENTAVOS.
   format.ts       formatMoney (es-EC, USD), fechas.
   money-overview.ts  Las proyecciones de Mi dinero.
+  sorting.ts      Ordenar/filtrar listas (2.3b): sortPeople (nombre · dinero neto · última actividad), filterPeople, sortOperationsByDate.
 src/data/
   database.ts     Migraciones numeradas + PRAGMA user_version. NUNCA editar una migración publicada; solo añadir.
   transition.ts   planTransition(prev, next, action): calcula las escrituras SQL. Rechaza cambios no previstos.
@@ -49,7 +52,10 @@ src/components/
   finance-forms-extra.tsx  Gasto compartido, Cruzar cuentas, Cuadrar saldo, Editar deuda, Editar movimiento.
   finance-lists.tsx    Listas; agrupa registros de varias partes (groupOf: payment/offset/shared).
   finance-ui.tsx       Sistema de UI (Copy, Surface, ActionButton, Chip, ButtonGrid, Help, InfoSheet, Toast, Input…).
-  screen-frame.tsx     Marco común: zona de identidad (‹ Volver, título, «+ Registrar» a la derecha; en nativo «+» en la cabecera), barra del universo, scroll arriba al enfocar, espacio para el teclado.
+  screen-frame.tsx     Marco común: zona de identidad (‹ Volver, icono + título), barra del universo, scroll arriba al enfocar, espacio para el teclado. Registrar: botón flotante abajo a la derecha en teléfono (nativo o web < 600 px; se oculta con el teclado); en web ancha, junto al título.
+  icon.tsx             Icono (expo-symbols: Material Symbols en Android/web, SF en iOS). Un concepto = un icono; caja fija (no salta). Siempre junto a un texto.
+  list-controls.tsx    SortBar (criterios exclusivos de icono + sentido de ancho fijo), useListSort (se recuerda en la sesión), Avatar (inicial en círculo).
+  tab-stack.tsx        Pila de cada pestaña: al salir de la pestaña vuelve a su raíz (no se recuerda la última ficha).
   app-tabs(.web).tsx   Pestañas: NativeTabs en nativo; Tabs propias en web (volver a tocar la pestaña activa = ir a su raíz).
 src/hooks/use-universe.ts  Universo actual (Inicio/Personas/Movimientos) y navegación (openPerson, openDebt, openForm…).
 src/app/          Rutas: (home), personas, movimientos; cada una con su Stack y persona/[id], deuda/[id], movimiento/[id], registrar, ajustes.
@@ -67,8 +73,10 @@ Archivos `revision_*.tsx`, `navegacion.tsx`, `explore.tsx`, `people-repository.t
 - Acciones: `person`, `editPerson`, `record` (entrada/salida con `withCash=false` = histórico, cash 0; ya no admite persona: sin movimientos huérfanos nuevos), `operate`, `mandatory`, `void`, `purge`, `payment` (repartido, `withCash`), `offset` (cruzar cuentas, cash 0, ambos lados suman igual), `shared` (gasto compartido; `withCash=false` con payer 'me' = sin dinero: gasto cash 0 y deudas origin 'previous'), `editDebt`, `editMoney`, `source` / `editSource` / `deleteSource`, `balance` (actualizar saldo), `transfer`.
 - **Fuentes** (2.2): `Source` con una principal fija (`source-main`, renombrable, no eliminable; nombres únicos sin importar mayúsculas ni tildes). `sourceOf(op)`: sin `sourceId` = la principal. Mi dinero = suma de las fuentes. Una transferencia son dos movimientos income/expense del mismo `commandId` (`transferParts`) y no cuenta como entrada ni salida. «Saldo inicial» y «Cuadrar saldo» se sustituyeron por «Actualizar saldo» (título «Actualización de saldo a $X», importe = diferencia, `purpose: 'adjust'` desde la migración 4: no cuenta como entrada ni salida y no se edita; `isAdjustment`).
 - Reparto de pagos: por defecto, primero la deuda nombrada en el título o detalle y luego las más antiguas (`suggestAllocation`). Si el usuario toca deudas, se usa **su orden** (`allocateInOrder`): las primeras se saldan completas y la última recibe lo que sobra.
-- **Registrar por contexto** (2.3): Inicio, Movimientos y fuentes → Entrada · Salida · Actualizar saldo · Transferir; Personas y ficha de persona → Nueva deuda · Cobro · Pago · Gasto compartido. Desde Inicio, el enlace «¿Es con una persona?» cambia de ámbito. La ficha y el formulario comparten cabecera y orden de botones (misma posición). Textos de datos en **primera persona** («Mi parte», «Me deberán», «Le debo»).
-- **Estabilidad visual**: al escribir o tocar una opción, lo de abajo no debe moverse. Notas que cambian con Sí/No → `StableNote` (reserva el alto del texto más largo); estados y sugerencias con altura fija; la vista previa «AL GUARDAR» se ve desde el inicio.
+- **Registrar por contexto** (2.3): Inicio, Movimientos y fuentes → Entrada · Salida · Actualizar saldo · Transferir; Personas y ficha de persona → Nueva deuda · Gasto compartido / Pago · Cobro (2.3b; Pago y Cobro lado a lado). La ficha de persona y de fuente se construyen con `intentsFor` (mismo arreglo que el formulario). «Cruzar cuentas» va debajo, a lo ancho, siempre visible y atenuado si no aplica. Desde Inicio, el enlace «¿Es con una persona?» cambia de ámbito. La ficha y el formulario comparten cabecera y orden de botones (misma posición). Textos de datos en **primera persona** («Mi parte», «Me deberán», «Le debo»).
+- **Universos** (2.3b): al cambiar de pestaña, la que se deja vuelve a su raíz (TabStack); al entrar, siempre la raíz y arriba.
+- **Tono** (2.3b): etiquetas en frase normal (no MAYÚSCULAS), iconos pequeños junto al texto en botones, enlaces y títulos; «Así queda» (antes «AL GUARDAR»); estados vacíos amables.
+- **Estabilidad visual**: al escribir o tocar una opción, lo de abajo no debe moverse. Notas que cambian con Sí/No → `StableNote` (reserva el alto del texto más largo); estados y sugerencias con altura fija; la vista previa «Así queda» se ve desde el inicio.
 - **Nueva deuda** (2.3): dos preguntas independientes. «¿Salió de / Entró a mi dinero?» (Sí, presté · No, ya me debía) → origin money/previous; «¿Ya me pagó? / ¿Ya le pagué?» (Todavía no · Sí) → closure `cash` (el pago siempre con dinero) con fecha propia `closedOn`. Sí + ya pagada = par neto 0 (`creationPair`, «Devuelto al registrar»), no cuenta en Entró/Salió. `closure: historical` solo para datos anteriores. Una deuda ya pagada no lleva obligatorio ni vencimiento y su importe se cambia con «Editar deuda» (no «Corregir»).
 - Términos de la interfaz: «Cruzar cuentas», «Actualizar saldo», «Cobro/Pago sin dinero», «No · en especie o histórico», «Fuentes», «Transferir», «Entrada/Salida» (no Ingreso/Gasto), «Total del gasto».
 - Fechas: se escriben DD/MM/AAAA (solo números, barras automáticas; `maskDay`/`parseDay`) o con el calendario; se guardan AAAA-MM-DD.

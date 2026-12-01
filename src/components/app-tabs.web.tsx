@@ -47,7 +47,7 @@ export default function AppTabs() {
 
 /**
  * Pestaña activa: relleno sólido con el tono de su universo y texto en negrita; inactivas: texto atenuado.
- * Volver a pulsar la pestaña activa regresa a la raíz de su pila; cambiar de pestaña conserva la ficha abierta.
+ * Volver a pulsar la pestaña activa regresa a la raíz de su pila; al cambiar de pestaña, la pila que se deja vuelve a su raíz (TabStack, 2.3b).
  */
 export function TabButton({ children, isFocused, style, universe = 'home', root, active, onPress, ...props }: TabButtonProps & { universe?: Universe; root?: Href; active?: boolean }) {
   const pathname = usePathname();

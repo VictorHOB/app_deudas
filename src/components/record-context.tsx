@@ -6,6 +6,7 @@ import { personTotals, sourceBalance } from '@/domain/finance';
 import { formatMoney } from '@/domain/format';
 import { Space, Typography } from '@/constants/visual-tokens';
 import { Badge, ButtonGrid, Copy, ui, useFinanceColors } from './finance-ui';
+import { Icon, type IconName } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 
 /**
@@ -16,14 +17,23 @@ export type Intent = 'income' | 'expense' | 'balance' | 'transfer' | 'debt' | 'c
 /** money = Inicio, Movimientos o una fuente (solo dinero); person = con una persona (deudas). */
 export type Scope = 'money' | 'person';
 
+export const intentIcons: Record<Intent, IconName> = {
+  income: 'income', expense: 'expense', balance: 'balance', transfer: 'transfer',
+  debt: 'debt', collect: 'collect', pay: 'pay', shared: 'shared',
+};
+
 export const intentLabels: Record<Intent, string> = {
   income: 'Entrada', expense: 'Salida', balance: 'Actualizar saldo', transfer: 'Transferir',
   debt: 'Nueva deuda', collect: 'Cobro', pay: 'Pago', shared: 'Gasto compartido',
 };
 
-/** Orden fijo: Entrada | Salida / Actualizar saldo | Transferir · Nueva deuda | Cobro / Pago | Gasto compartido. */
+/**
+ * Orden fijo, en filas de dos: Entrada | Salida / Actualizar saldo | Transferir ·
+ * Nueva deuda | Gasto compartido (crean deudas) / Pago | Cobro (las cierran, lado a lado).
+ * La ficha de persona usa este mismo arreglo; «Cruzar cuentas» va debajo, a lo ancho, solo en la ficha.
+ */
 export function intentsFor(scope: Scope, sourceCount: number): Intent[] {
-  return scope === 'money' ? ['income', 'expense', 'balance', ...(sourceCount > 1 ? ['transfer' as const] : [])] : ['debt', 'collect', 'pay', 'shared'];
+  return scope === 'money' ? ['income', 'expense', 'balance', ...(sourceCount > 1 ? ['transfer' as const] : [])] : ['debt', 'shared', 'pay', 'collect'];
 }
 
 export function Metric({ label, amount, tone = 'text' }: { label: string; amount: number; tone?: 'text' | 'income' | 'expense' | 'textSecondary' }) {
@@ -43,7 +53,7 @@ export function SourceCard({ sourceId, children }: { sourceId: string; children:
   const { state } = useFinanceSession();
   const balance = sourceBalance(state, sourceId);
   return <>
-    <Copy variant="label" tone="textSecondary">SALDO</Copy>
+    <Copy variant="label" tone="textSecondary">Saldo</Copy>
     <Copy variant="amount" tone={balance < 0 ? 'expense' : 'text'}>{formatMoney(balance)}</Copy>
     {children}
   </>;
@@ -60,19 +70,25 @@ export function PersonCard({ personId, children }: { personId: string; children:
   </>;
 }
 
-/** Opción de registro: mismo tamaño que un botón de acción; la elegida lleva ✓ y fondo suave. */
-export function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+/**
+ * Opción de registro: mismo tamaño que un botón de acción; la elegida lleva fondo suave y borde de acento.
+ * Con icono no se antepone «✓» (movería el texto): el icono ocupa siempre el mismo hueco.
+ */
+export function ModeButton({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon?: IconName }) {
   const colors = useFinanceColors();
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} aria-pressed={selected}
     accessibilityState={{ selected }} onPress={onPress} hoverBackground={selected ? undefined : colors.hover}
-    style={[ui.button, { paddingHorizontal: Space.xs, backgroundColor: selected ? colors.backgroundSelected : 'transparent', borderColor: selected ? colors.accent : colors.border }]}>
-    <Text style={[Typography.secondary, { color: selected ? colors.accent : colors.text, fontWeight: selected ? '600' : '400', textAlign: 'center' }]}>{selected ? '✓ ' : ''}{label}</Text>
+    style={[ui.button, { flexGrow: 1, paddingHorizontal: Space.xxs, backgroundColor: selected ? colors.backgroundSelected : 'transparent', borderColor: selected ? colors.accent : colors.border }]}>
+    <View style={ui.iconLabel}>
+      {!!icon && <Icon name={icon} color={selected ? colors.accent : colors.text} />}
+      <Text style={[Typography.secondary, { color: selected ? colors.accent : colors.text, fontWeight: selected ? '600' : '400', textAlign: 'center', flexShrink: 1 }]}>{selected && !icon ? '✓ ' : ''}{label}</Text>
+    </View>
   </InteractivePressable>;
 }
 
 export function IntentGrid({ intents, value, onChange }: { intents: Intent[]; value: Intent; onChange: (intent: Intent) => void }) {
   if (intents.length < 2) return null;
   return <ButtonGrid columns={2}>
-    {intents.map(intent => <ModeButton key={intent} label={intentLabels[intent]} selected={value === intent} onPress={() => onChange(intent)} />)}
+    {intents.map(intent => <ModeButton key={intent} icon={intentIcons[intent]} label={intentLabels[intent]} selected={value === intent} onPress={() => onChange(intent)} />)}
   </ButtonGrid>;
 }

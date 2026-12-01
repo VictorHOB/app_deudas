@@ -50,7 +50,7 @@ function Footer({ saving, error, onCancel, onSave }: { saving: boolean; error: s
 function Preview({ children }: { children: ReactNode }) {
   const colors = useFinanceColors();
   return <View style={[styles.box, { borderColor: surfaceBorder(colors), backgroundColor: colors.background }]}>
-    <Copy variant="label" tone="textSecondary">AL GUARDAR</Copy>{children}
+    <Copy variant="label" tone="textSecondary">Así queda</Copy>{children}
   </View>;
 }
 
@@ -117,7 +117,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
     <Input label="Total del gasto (USD)" value={total} onChangeText={setTotal} keyboardType="decimal-pad" placeholder="0,00" />
     <Input label="Título" value={title} onChangeText={setTitle} placeholder="Ej.: Cena de cumpleaños" />
 
-    <Copy variant="label" tone="textSecondary">¿QUIÉN PAGÓ?</Copy>
+    <Copy variant="label" tone="textSecondary">¿Quién pagó?</Copy>
     <ButtonGrid columns={2}>
       <Chip label="Yo" selected={payer === 'me'} onPress={() => setPayer('me')} />
       <Chip label="Otra persona" selected={payer === 'other'} onPress={() => setPayer('other')} />
@@ -130,7 +130,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
 
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
-        <Copy variant="label" tone="textSecondary">REPARTO</Copy>
+        <Copy variant="label" tone="textSecondary">Reparto</Copy>
         <Help>Reparte el total entre los que tienen parte en el gasto, incluida la mía: se guarda cuando las partes suman el total. Si no tengo parte (solo pagué y luego me devuelven), dejo mi parte en 0. Ejemplo: una cena de $60 donde Ana, Luis y yo ponemos $20 cada uno.</Help>
       </View>
       <View style={[ui.row, { flexWrap: 'nowrap', alignItems: 'flex-end' }]}>
@@ -148,7 +148,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
             onPress={() => setRows(list => list.filter(item => item.key !== row.key))} />}</View>
         </View>;
       })}
-      <LinkButton label="+ Añadir persona" onPress={() => setRows(list => [...list, { key: nextKey.current++, personId: '', amount: '' }])} />
+      <LinkButton icon="personAdd" label="Añadir persona" onPress={() => setRows(list => [...list, { key: nextKey.current++, personId: '', amount: '' }])} />
       {/* Una sola fila de altura fija: al escribir las partes, nada de lo de abajo cambia de sitio. */}
       <View style={styles.statusRow}>
         <View style={ui.grow}><Copy variant="secondary" tone={!totalCents ? 'textSecondary' : remaining === 0 ? 'income' : 'danger'}>
@@ -159,7 +159,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
     </View>
 
     {payer === 'me' && <>
-      <Copy variant="label" tone="textSecondary">¿SALIÓ DE MI DINERO?</Copy>
+      <Copy variant="label" tone="textSecondary">¿Salió de mi dinero?</Copy>
       <ButtonGrid columns={2}>
         <Chip label="Sí, lo pagué" selected={withCash} onPress={() => setWithCash(true)} />
         <Chip label="No · en especie o histórico" selected={!withCash} onPress={() => setWithCash(false)} />
@@ -243,10 +243,10 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
       <Help>Descuenta lo que me debe de lo que le debo, sin mover dinero. Ejemplo: si Ana me debe $20 y yo le debo $5, al cruzar cuentas mi deuda queda saldada y Ana pasa a deberme $15. Toca las deudas en el orden en que quieres saldarlas (1º, 2º…): las primeras se saldan completas y la última recibe lo que sobra. Toca otra vez una deuda para quitarla.</Help>
     </View>
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
-      <OrderPicker label="LE DEBO" direction="payable" personId={personId} order={payableOrder} onChange={setPayableOrder} allocated={allocated} />
+      <OrderPicker label="Le debo" direction="payable" personId={personId} order={payableOrder} onChange={setPayableOrder} allocated={allocated} />
     </View>
     <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
-      <OrderPicker label="ME DEBE" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
+      <OrderPicker label="Me debe" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
     </View>
     <Copy variant="cardTitle">Se cruza: {formatMoney(amount)}</Copy>
     <Input label="Título" value={title} onChangeText={setTitle} />

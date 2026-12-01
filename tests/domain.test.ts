@@ -5,6 +5,7 @@ import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
 import { maskDay, parseDay } from '../src/domain/format';
 import { moneyOverview } from '../src/domain/money-overview';
+import { defaultOrder, filterPeople, personBalance, personLastActivity, sortOperationsByDate, sortPeople } from '../src/domain/sorting';
 import { allocateInOrder, applyFinanceAction, creationPair, emptyState, isAdjustment, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
@@ -560,6 +561,60 @@ test('Deuda ya devuelta: editar el importe mantiene el par en neto 0; los histó
   assert.equal(debtTotals(old, lastDebt(old)).pending, 0);
   const roundTrip = parseBackup(JSON.stringify(createBackup(s, 4, at)), 4).state;
   assert.equal(financeTotals(roundTrip).current, 0);
+});
+
+// ───────────── 2.3b: ordenar y filtrar ─────────────
+test('Ordenar personas por nombre: sin tildes ni mayúsculas, estable y en los dos sentidos', () => {
+  const s = apply(empty(), person('Luis'), { type: 'person', id: 'x2', name: 'ángel', detail: '' }, person('Ana'), { type: 'person', id: 'x1', name: 'Ana ', detail: '' });
+  const names = (order: 'asc' | 'desc') => sortPeople(s, s.people, { key: 'name', order }).map(p => p.id);
+  assert.deepEqual(names('asc'), ['person-ana', 'person-x1', 'person-x2', 'person-luis']);
+  assert.deepEqual(names('desc'), ['person-luis', 'person-x2', 'person-x1', 'person-ana']);
+  assert.equal(defaultOrder('name'), 'asc');
+  assert.equal(defaultOrder('money'), 'desc');
+  assert.equal(defaultOrder('activity'), 'desc');
+});
+
+test('Ordenar por dinero: neto (me debe − le debo); empate → más movimiento; lo anulado no cuenta', () => {
+  let s = apply(empty(), person('Ana'), person('Luis'), person('Marta'), person('Pepe'), person('Rosa'));
+  s = apply(s, record({ kind: 'receivable', amount: 5000, personId: 'person-ana' }), record({ kind: 'payable', amount: 2000, personId: 'person-ana' }));
+  s = apply(s, record({ kind: 'receivable', amount: 10000, personId: 'person-luis' }), record({ kind: 'payable', amount: 10000, personId: 'person-luis' }));
+  s = apply(s, record({ kind: 'payable', amount: 4000, personId: 'person-marta' }));
+  s = apply(s, record({ kind: 'receivable', amount: 9900, personId: 'person-rosa' })); s = apply(s, voidOp(lastOp(s)));
+  assert.deepEqual(personBalance(s, 'person-ana'), { receivable: 5000, payable: 2000, net: 3000, gross: 7000 });
+  const order = (o: 'asc' | 'desc') => sortPeople(s, s.people, { key: 'money', order: o }).map(p => p.name);
+  // Neto: Ana 30 · Luis 0 (bruto 200) · Pepe 0 · Rosa 0 (anulada) · Marta −40.
+  assert.deepEqual(order('desc'), ['Ana', 'Luis', 'Pepe', 'Rosa', 'Marta']);
+  assert.deepEqual(order('asc'), ['Marta', 'Luis', 'Pepe', 'Rosa', 'Ana']);
+});
+
+test('Ordenar por actividad: último movimiento válido; sin movimientos, al final en cualquier sentido', () => {
+  let s = apply(empty(), person('Ana'), person('Luis'), person('Marta'), person('Pepe'));
+  s = apply(s, record({ kind: 'receivable', amount: 1000, personId: 'person-ana', effectiveDate: '2026-11-20' }));
+  s = apply(s, record({ kind: 'receivable', amount: 1000, personId: 'person-luis', effectiveDate: '2026-11-05' }));
+  s = apply(s, record({ kind: 'receivable', amount: 1000, personId: 'person-luis', effectiveDate: '2026-11-25' })); s = apply(s, voidOp(lastOp(s)));
+  s = apply(s, record({ kind: 'payable', amount: 1000, personId: 'person-marta', effectiveDate: '2026-11-20', recordedAt: '2026-11-26T10:00:00.000Z' }));
+  assert.equal(personLastActivity(s, 'person-luis')?.effectiveDate, '2026-11-05');
+  assert.equal(personLastActivity(s, 'person-pepe'), undefined);
+  const order = (o: 'asc' | 'desc') => sortPeople(s, s.people, { key: 'activity', order: o }).map(p => p.name);
+  assert.deepEqual(order('desc'), ['Marta', 'Ana', 'Luis', 'Pepe']);
+  assert.deepEqual(order('asc'), ['Luis', 'Ana', 'Marta', 'Pepe']);
+});
+
+test('Filtrar personas: con deudas, me deben, debo, todas', () => {
+  let s = apply(empty(), person('Ana'), person('Luis'), person('Marta'));
+  s = apply(s, record({ kind: 'receivable', amount: 1000, personId: 'person-ana' }), record({ kind: 'payable', amount: 1000, personId: 'person-marta' }));
+  const ids = (f: 'pending' | 'receivable' | 'payable' | 'all') => filterPeople(s, s.people, f).map(p => p.name);
+  assert.deepEqual(ids('pending'), ['Ana', 'Marta']);
+  assert.deepEqual(ids('receivable'), ['Ana']);
+  assert.deepEqual(ids('payable'), ['Marta']);
+  assert.deepEqual(ids('all'), ['Ana', 'Luis', 'Marta']);
+});
+
+test('Movimientos por fecha: recientes primero o antiguos primero (desempate por registro)', () => {
+  const s = apply(empty(), record({ kind: 'income', amount: 100, effectiveDate: '2026-11-02' }), record({ kind: 'income', amount: 200, effectiveDate: '2026-11-01' }),
+    record({ kind: 'income', amount: 300, effectiveDate: '2026-11-02', recordedAt: '2026-11-26T00:00:00.000Z' }));
+  assert.deepEqual(sortOperationsByDate(s.operations, 'desc').map(op => op.amount), [300, 100, 200]);
+  assert.deepEqual(sortOperationsByDate(s.operations, 'asc').map(op => op.amount), [200, 100, 300]);
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);

@@ -92,7 +92,8 @@ export function sourceOf(op: Operation): string | undefined {
 export function sourceBalance(state: FinanceState, sourceId: string) {
   return state.operations.filter(op => isValid(op) && sourceOf(op) === sourceId).reduce((sum, op) => sum + op.cash, 0);
 }
-const nameKey = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+/** Clave para comparar nombres: sin tildes, sin mayúsculas, sin espacios de más. */
+export const nameKey = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
 /** ¿Ya hay otra fuente con ese nombre? Ignora mayúsculas, tildes y espacios de más. */
 export function sourceNameTaken(state: FinanceState, name: string, exceptId?: string) {
   return state.sources.some(source => source.id !== exceptId && nameKey(source.name) === nameKey(name));

@@ -2,8 +2,10 @@ import { Host, Switch } from '@expo/ui';
 import { Children, useEffect, useId, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch as NativeSwitch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { semanticPalette } from '@/constants/palettes';
+import { BottomTabInset } from '@/constants/theme';
 import { Border, ControlSize, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { Icon, type IconName } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 export { FinanceSelect as Select } from './finance-select';
 
@@ -28,8 +30,10 @@ export function Surface({ children }: { children: ReactNode }) {
  * danger: contorno rojo (anular, descartar) · dangerSolid: relleno rojo (confirmar algo destructivo).
  */
 export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'dangerSolid';
-export function ActionButton({ label, onPress, variant, primary = false, selected, disabled = false, compact = false }: {
+export function ActionButton({ label, onPress, variant, primary = false, selected, disabled = false, compact = false, icon }: {
   label: string; onPress: () => void; variant?: ButtonVariant; primary?: boolean; disabled?: boolean; compact?: boolean;
+  /** Icono pequeño a la izquierda del texto (2.3b): se aprende y luego se reconoce sin leer. */
+  icon?: IconName;
   /** Compatibilidad: un botón con estado seleccionado es un filtro → usa Chip. */
   selected?: boolean;
 }) {
@@ -44,8 +48,11 @@ export function ActionButton({ label, onPress, variant, primary = false, selecte
   }[role];
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label}
     accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hoverBackground={look.hover}
-    style={[ui.button, compact && ui.buttonCompact, { backgroundColor: look.background, borderColor: look.border }]}>
-    <Text style={[Typography.secondary, { color: look.text, flexShrink: 1, textAlign: 'center', fontWeight: role === 'primary' || role === 'dangerSolid' ? '600' : '400' }]}>{label}</Text>
+    style={[ui.button, compact && ui.buttonCompact, icon && ui.buttonIcon, { backgroundColor: look.background, borderColor: look.border }]}>
+    <View style={ui.iconLabel}>
+      {!!icon && <Icon name={icon} color={look.text} />}
+      <Text style={[Typography.secondary, { color: look.text, flexShrink: 1, textAlign: 'center', fontWeight: role === 'primary' || role === 'dangerSolid' ? '600' : '400' }]}>{label}</Text>
+    </View>
   </InteractivePressable>;
 }
 
@@ -72,18 +79,22 @@ export function ButtonGrid({ children, columns }: { children: ReactNode; columns
   for (let index = 0; index < items.length; index += cols) rows.push(items.slice(index, index + cols));
   return <View style={{ gap: Space.xs }}>
     {rows.map((row, rowIndex) => <View key={rowIndex} style={{ flexDirection: 'row', gap: Space.xs }}>
-      {row.map((item, cellIndex) => <View key={cellIndex} style={ui.cell}>{item}</View>)}
+      {row.map((item, cellIndex) => <View key={cellIndex} style={[ui.cell, ui.cellFill]}>{item}</View>)}
       {Array.from({ length: cols - row.length }, (_, index) => <View key={`empty-${index}`} style={ui.cell} />)}
     </View>)}
   </View>;
 }
 
 /** Atajo pequeño de texto (p. ej. «Todo: $100»). Se distingue de un campo y de un botón. */
-export function LinkButton({ label, onPress, accessibilityLabel }: { label: string; onPress: () => void; accessibilityLabel?: string }) {
+export function LinkButton({ label, onPress, accessibilityLabel, icon }: { label: string; onPress: () => void; accessibilityLabel?: string; icon?: IconName }) {
   const colors = useFinanceColors();
+  // Con icono ya se reconoce como acción: sin subrayado (menos aspecto de «página web antigua»).
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
     hoverBackground={colors.hover} style={ui.link}>
-    <Text style={[Typography.label, { color: colors.accent, textDecorationLine: 'underline' }]}>{label}</Text>
+    <View style={ui.iconLabel}>
+      {!!icon && <Icon name={icon} size={16} color={colors.accent} />}
+      <Text style={[Typography.label, { color: colors.accent, textDecorationLine: icon ? 'none' : 'underline', fontWeight: icon ? '600' : '400' }]}>{label}</Text>
+    </View>
   </InteractivePressable>;
 }
 
@@ -145,7 +156,7 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
   return <View ref={anchor} collapsable={false} style={{ alignSelf: 'flex-start' }}>
     <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}. Abre una explicación`} accessibilityState={{ expanded: !!position }}
       onPress={open} hoverBackground={colors.hover} style={ui.link}>
-      <Text style={[Typography.label, { color: colors.accent }]}>ⓘ {label}</Text>
+      <View style={ui.iconLabel}><Icon name="help" size={16} color={colors.accent} /><Text style={[Typography.label, { color: colors.accent }]}>{label}</Text></View>
     </InteractivePressable>
     <Modal visible={!!position} transparent animationType="fade" onRequestClose={() => setPosition(null)}>
       <Pressable accessibilityLabel="Cerrar explicación" style={StyleSheet.absoluteFill} onPress={() => setPosition(null)} />
@@ -247,15 +258,20 @@ export const ui = StyleSheet.create({
   input: { ...Typography.body, minHeight: ControlSize.touch, borderWidth: Border.regular, borderRadius: Radius.control, paddingHorizontal: Space.sm, paddingVertical: Space.xs },
   multiline: { minHeight: 96, textAlignVertical: 'top' },
   button: { minHeight: ControlSize.touch, borderWidth: Border.regular, borderRadius: Radius.control, justifyContent: 'center', alignItems: 'center', paddingVertical: Space.xs, paddingHorizontal: Space.md },
+  // Con icono: menos relleno lateral (cabe «Gasto compartido» en media fila) y misma altura que su vecino de fila.
+  buttonIcon: { flexGrow: 1, paddingHorizontal: Space.xxs },
   buttonCompact: { minHeight: 40, paddingHorizontal: Space.sm, alignSelf: 'flex-start' },
   chip: { minHeight: 40, borderWidth: Border.regular, borderRadius: Radius.capsule, justifyContent: 'center', alignItems: 'center', paddingHorizontal: Space.sm },
   cell: { flex: 1, minWidth: 0 },
+  // Las celdas de una fila tienen la misma altura aunque un texto ocupe dos líneas.
+  cellFill: { alignItems: 'stretch', justifyContent: 'center' },
   link: { minHeight: 32, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: Space.xxs, borderRadius: Radius.small },
   listRow: { borderTopWidth: Border.regular, paddingVertical: Space.sm, paddingHorizontal: Space.sm, borderRadius: Radius.small, flexWrap: 'nowrap' },
   badge: { borderWidth: Border.regular, borderRadius: Radius.capsule, paddingHorizontal: Space.xs, paddingVertical: Space.hair, alignSelf: 'flex-start' },
   bubble: { position: 'absolute', borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs,
     boxShadow: '0px 4px 16px rgba(0, 0, 0, 0.25)' },
-  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: Space.huge + Space.xl, alignItems: 'center', paddingHorizontal: Space.md },
+  // Por encima del botón flotante de registrar (56 + márgenes) y de la barra de pestañas nativa.
+  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: BottomTabInset + Space.md + 56 + Space.sm, alignItems: 'center', paddingHorizontal: Space.md },
   toast: { borderRadius: Radius.control, paddingVertical: Space.xs, paddingHorizontal: Space.md, maxWidth: 520, flexDirection: 'row', alignItems: 'center', gap: Space.md },
   toastAction: { minHeight: 40, justifyContent: 'center', paddingHorizontal: Space.xs, borderRadius: Radius.small },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: Radius.surface, borderTopRightRadius: Radius.surface,
@@ -264,6 +280,7 @@ export const ui = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: Space.xs },
   error: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Space.xs },
+  iconLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Space.xxs, maxWidth: '100%' },
   column: { gap: Space.md, minWidth: 0 },
   grow: { flex: 1, minWidth: 0 },
   separator: { borderTopWidth: Border.regular, paddingTop: Space.sm, gap: Space.xs },

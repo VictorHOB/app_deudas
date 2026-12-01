@@ -97,7 +97,7 @@ export function OperationList({ operations, showVoided = false, collapse = true,
     seen.add(op.commandId);
     return true;
   });
-  if (!rows.length) return <Copy tone="textSecondary">{showVoided ? 'No hay movimientos anulados.' : 'No hay movimientos en esta consulta.'}</Copy>;
+  if (!rows.length) return <Copy tone="textSecondary">{showVoided ? 'No hay movimientos anulados.' : 'Nada por aquí todavía.'}</Copy>;
   return <>{rows.map(op => {
     const group = collapse ? partsOf(op) : { kind: 'single' as const, parts: [op] };
     const parts = group.parts;
@@ -121,7 +121,7 @@ export function DebtList({ debts, hidePerson = false }: { debts: Debt[]; hidePer
   const universe = useUniverse();
   const from = useContext(ScreenTitle);
   const visible = debts.filter(item => !debtVoided(state, item.id));
-  if (!visible.length) return <Copy tone="textSecondary">No hay deudas para esta consulta.</Copy>;
+  if (!visible.length) return <Copy tone="textSecondary">No hay nada pendiente.</Copy>;
   return <>{visible.map(item => {
     const totals = debtTotals(state, item.id);
     return <ListRow key={item.id} label={`Abrir deuda: ${item.title}`} onPress={() => universe.openDebt(item.id, from)}>

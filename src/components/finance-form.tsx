@@ -218,7 +218,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
       {isRecord && <>
         {header}
         {type === 'debt' && <>
-          <Copy variant="label" tone="textSecondary">QUIÉN DEBE</Copy>
+          <Copy variant="label" tone="textSecondary">¿Quién debe?</Copy>
           <ButtonGrid columns={2}>
             <Chip label="Me debe" selected={debtSide === 'receivable'} onPress={() => setDebtSide('receivable')} />
             <Chip label="Le debo" selected={debtSide === 'payable'} onPress={() => setDebtSide('payable')} />
@@ -245,7 +245,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
 
       {isRecord && type === 'payment' && paymentDebts.length > 0 && <View style={[styles.preview, { borderColor: surfaceBorder(colors) }]}>
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
-          <Copy variant="label" tone="textSecondary">REPARTO ENTRE SUS DEUDAS</Copy>
+          <Copy variant="label" tone="textSecondary">Cómo se reparte entre sus deudas</Copy>
           {(manualSplit || order.length > 0) && <LinkButton label="Repartir automáticamente" onPress={() => { setManualSplit(false); setOrder([]); }} />}
         </View>
         <Copy variant="label" tone="textSecondary">Toca las deudas en el orden en que se saldan (opcional):</Copy>
@@ -267,7 +267,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
       </View>}
 
       {(target.kind === 'settle' || (isRecord && type === 'payment')) && <>
-        <Copy variant="label" tone="textSecondary">{(debt?.direction ?? direction) === 'receivable' ? '¿ENTRÓ A MI DINERO?' : '¿SALIÓ DE MI DINERO?'}</Copy>
+        <Copy variant="label" tone="textSecondary">{(debt?.direction ?? direction) === 'receivable' ? '¿Entró a mi dinero?' : '¿Salió de mi dinero?'}</Copy>
         <ButtonGrid columns={2}>
           <Chip label={(debt?.direction ?? direction) === 'receivable' ? 'Sí, me pagó' : 'Sí, le pagué'} selected={withCash} onPress={() => setWithCash(true)} />
           <Chip label="No · en especie o histórico" selected={!withCash} onPress={() => setWithCash(false)} />
@@ -276,7 +276,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
           'La deuda baja sin tocar Mi dinero. Por ejemplo: me pagó con un objeto o un favor, o es un pago antiguo que ya estaba incluido en mi saldo. Anota qué fue en el detalle.']} />
       </>}
       {isRecord && type === 'money' && <>
-        <Copy variant="label" tone="textSecondary">{moneyKind === 'income' ? '¿ENTRÓ A MI DINERO?' : '¿SALIÓ DE MI DINERO?'}</Copy>
+        <Copy variant="label" tone="textSecondary">{moneyKind === 'income' ? '¿Entró a mi dinero?' : '¿Salió de mi dinero?'}</Copy>
         <ButtonGrid columns={2}>
           <Chip label="Sí" selected={withCash} onPress={() => setWithCash(true)} />
           <Chip label="No · histórico" selected={!withCash} onPress={() => setWithCash(false)} />
@@ -290,7 +290,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
       {target.kind !== 'correct' && <DateField label="Fecha" value={date} onChange={setDate} />}
       {showDetail
         ? <Input label={detailRequired ? 'Detalle · Explica el motivo' : 'Detalle (opcional)'} value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
-        : <LinkButton label="+ Añadir detalle" onPress={() => setShowDetail(true)} />}
+        : <LinkButton icon="add" label="Añadir detalle" onPress={() => setShowDetail(true)} />}
 
       {isRecord && type === 'debt' && (() => {
         const receivable = direction === 'receivable';
@@ -311,12 +311,12 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
           `Salen ${a} de Mi dinero (${formatMoney(now)} → ${formatMoney(now - cents)}) y la deuda queda saldada. Si ese dinero ya había salido de mi saldo, elijo «Sí, me prestaron».`,
         ];
         return <>
-          <Copy variant="label" tone="textSecondary">{receivable ? '¿SALIÓ DE MI DINERO?' : '¿ENTRÓ A MI DINERO?'}</Copy>
+          <Copy variant="label" tone="textSecondary">{receivable ? '¿Salió de mi dinero?' : '¿Entró a mi dinero?'}</Copy>
           <ButtonGrid columns={2}>
             <Chip label={receivable ? 'Sí, presté' : 'Sí, me prestaron'} selected={moneyOut} onPress={() => setMoneyOut(true)} />
             <Chip label={receivable ? 'No, ya me debía' : 'No, ya le debía'} selected={!moneyOut} onPress={() => setMoneyOut(false)} />
           </ButtonGrid>
-          <Copy variant="label" tone="textSecondary">{receivable ? '¿YA ME PAGÓ?' : '¿YA LE PAGUÉ?'}</Copy>
+          <Copy variant="label" tone="textSecondary">{receivable ? '¿Ya me pagó?' : '¿Ya le pagué?'}</Copy>
           <ButtonGrid columns={2}>
             <Chip label="Todavía no" selected={!paid} onPress={() => setPaid(false)} />
             <Chip label={receivable ? 'Sí, ya me pagó' : 'Sí, ya le pagué'} selected={paid} onPress={() => setPaid(true)} />
@@ -337,7 +337,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
         </>;
       })()}
       {expanding && <>
-        <Copy variant="label" tone="textSecondary">{debt?.direction === 'receivable' ? '¿SALIÓ DE MI DINERO?' : '¿ENTRÓ A MI DINERO?'}</Copy>
+        <Copy variant="label" tone="textSecondary">{debt?.direction === 'receivable' ? '¿Salió de mi dinero?' : '¿Entró a mi dinero?'}</Copy>
         <ButtonGrid columns={2}>
           <Chip label={debt?.direction === 'receivable' ? 'Sí, presté más' : 'Sí, me prestaron más'} selected={origin === 'money'} onPress={() => setOrigin('money')} />
           <Chip label="No · cargo o a crédito" selected={origin !== 'money'} onPress={() => setOrigin('previous')} />
@@ -347,7 +347,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
 
       {/* Siempre visible: aparece desde el principio y no empuja los botones al escribir el importe. */}
       <View style={[styles.preview, { borderColor: surfaceBorder(colors), backgroundColor: colors.background }]}>
-        <Copy variant="label" tone="textSecondary">AL GUARDAR</Copy>
+        <Copy variant="label" tone="textSecondary">Así queda</Copy>
         <Copy tone={cash > 0 ? 'income' : cash < 0 ? 'expense' : 'textSecondary'}>Mi dinero: {cash === 0 ? 'sin cambio' : `${cash > 0 ? '+' : '−'}${formatMoney(Math.abs(cash))}`} → {formatMoney(financeTotals(state).current + cash)}</Copy>
         {isRecord && type === 'debt' && <Copy tone="textSecondary">{paid ? (moneyOut ? 'Queda saldada: salió y volvió.' : 'La deuda queda saldada.') : `Queda pendiente: ${formatMoney(cents)}.`}</Copy>}
         {state.sources.length > 1 && (type === 'money' || type === 'payment' || type === 'debt' || target.kind === 'settle') && <Copy tone="textSecondary">{sourceName}: {cash === 0 ? 'sin cambio' : `${formatMoney(sourceBalance(state, source))} → ${formatMoney(sourceBalance(state, source) + cash)}`}</Copy>}
