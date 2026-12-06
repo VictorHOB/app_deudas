@@ -1,5 +1,6 @@
 // Reglas independientes de React y de SQLite. Importes en centavos USD.
 import { formatMoney } from './format';
+import { FieldLimits } from './limits';
 
 export type Direction = 'receivable' | 'payable';
 export type Origin = 'previous' | 'money' | 'credit';
@@ -152,12 +153,14 @@ export function validDate(value: string) {
   const date = new Date(`${value}T12:00:00Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
-export function parseMoney(value: string) {
+/** Texto → centavos. Acepta coma o punto y hasta 2 decimales («25», «25,5», «25,»). allowZero: para un saldo. */
+export function parseMoney(value: string, allowZero = false) {
   const text = value.trim();
-  if (!/^\d+(?:[.,]\d{1,2})?$/.test(text)) throw new Error('Escribe un importe positivo con hasta dos decimales, sin separadores de miles.');
+  if (!/^\d+(?:[.,]\d{0,2})?$/.test(text)) throw new Error('Escribe un importe con hasta dos decimales, sin separadores de miles.');
   const [whole, fraction = ''] = text.replace(',', '.').split('.');
   const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('El importe debe ser mayor que cero y estar dentro del límite numérico.');
+  if (!Number.isSafeInteger(amount) || amount > FieldLimits.maxAmountCents) throw new Error(`El importe máximo es ${formatMoney(FieldLimits.maxAmountCents)}.`);
+  if (amount < 0 || (amount === 0 && !allowZero)) throw new Error('El importe debe ser mayor que cero.');
   return amount;
 }
 function cashFor(direction: Direction, origin: Origin, amount: number) {

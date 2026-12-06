@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 
 import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
-import { maskDay, parseDay } from '../src/domain/format';
+import { maskDay, maskMoney, parseDay } from '../src/domain/format';
+import { FieldLimits } from '../src/domain/limits';
 import { moneyOverview } from '../src/domain/money-overview';
-import { defaultOrder, filterPeople, personBalance, personLastActivity, sortOperationsByDate, sortPeople } from '../src/domain/sorting';
-import { allocateInOrder, applyFinanceAction, creationPair, emptyState, isAdjustment, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
+import { defaultOrder, filterPeople, inPeriod, periodRange, personBalance, personLastActivity, sortOperationsByDate, sortPeople } from '../src/domain/sorting';
+import { allocateInOrder, applyFinanceAction, creationPair, emptyState, isAdjustment, MAIN_SOURCE_ID, sourceBalance, transferParts, debtTotals, debtVoided, financeTotals, newId, offsetPlan, parseMoney, sharedParts, suggestAllocation, type FinanceAction, type FinanceState } from '../src/domain/finance';
 
 const results: { name: string; ok: boolean; error?: string }[] = [];
 function test(name: string, run: () => void) {
@@ -445,6 +446,42 @@ test('Fecha escrita: DD/MM/AAAA con barras automáticas; fechas inexistentes se 
   assert.equal(parseDay('29/11/2026'), '2026-11-29');
   assert.equal(parseDay('31/02/2026'), '');
   assert.equal(parseDay('29/11/20'), '');
+});
+
+test('Fecha escrita: una «/» tras un dígito lo completa con cero; la «/» final solo si se escribió', () => {
+  const cases: [string, string][] = [['5/', '05/'], ['5/3/2026', '05/03/2026'], ['05/3/', '05/03/'], ['5//', '05/'], ['/', ''],
+    ['05', '05'], ['12/5/20261', '12/05/2026'], ['05/03/2026/', '05/03/2026'], ['ab-12', '12']];
+  for (const [input, output] of cases) assert.equal(maskDay(input), output, input);
+});
+
+test('Importe escrito: solo dinero, coma decimal y como mucho 2 decimales', () => {
+  const cases: [string, string][] = [['', ''], ['abc', ''], ['25.', '25,'], ['25,505', '25,50'], ['25,5,', '25,5'], ['007', '7'],
+    ['00,5', '0,5'], [',5', '0,5'], ['0', '0'], ['$ 1.250,50', '1250,50'], ['1,250.50', '1250,50'], ['1.250.000', '1250000'],
+    ['1,250', '1,25'], ['-5', '5'], ['1 250', '1250'], ['12345678901', '123456789']];
+  for (const [input, output] of cases) assert.equal(maskMoney(input), output, input);
+});
+
+test('parseMoney: máximo $999.999,99, coma final y cero solo para saldos', () => {
+  assert.equal(parseMoney('999999,99'), FieldLimits.maxAmountCents);
+  assert.equal(parseMoney('25,'), 2500);
+  assert.equal(parseMoney('25.5'), 2550);
+  assert.throws(() => parseMoney('1000000'), /máximo/);
+  assert.throws(() => parseMoney('0'), /mayor que cero/);
+  assert.equal(parseMoney('0,00', true), 0);
+  assert.throws(() => parseMoney('1,234'));
+});
+
+test('Período de Movimientos: este mes, mes pasado (cruza el año), todo y Desde/Hasta', () => {
+  assert.deepEqual(periodRange({ kind: 'month', from: '', to: '' }, '2026-02-15'), { from: '2026-02-01', to: '2026-02-28' });
+  assert.deepEqual(periodRange({ kind: 'month', from: '', to: '' }, '2028-02-03'), { from: '2028-02-01', to: '2028-02-29' });
+  assert.deepEqual(periodRange({ kind: 'last', from: '', to: '' }, '2027-01-10'), { from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(periodRange({ kind: 'all', from: '2026-01-01', to: '' }, '2026-12-06'), { from: '', to: '' });
+  assert.deepEqual(periodRange({ kind: 'custom', from: '2026-12-31', to: '2026-12-01' }, '2026-12-06'), { from: '2026-12-01', to: '2026-12-31' });
+  const op = { effectiveDate: '2026-11-30' } as Parameters<typeof inPeriod>[0];
+  assert.equal(inPeriod(op, { from: '2026-11-30', to: '2026-11-30' }), true);
+  assert.equal(inPeriod(op, { from: '2026-12-01', to: '' }), false);
+  assert.equal(inPeriod(op, { from: '', to: '2026-11-29' }), false);
+  assert.equal(inPeriod(op, { from: '', to: '' }), true);
 });
 
 // ───────────── 2.3: gasto compartido sin dinero, ajustes de saldo, sin huérfanos ─────────────

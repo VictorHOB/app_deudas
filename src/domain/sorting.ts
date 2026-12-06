@@ -76,3 +76,30 @@ export function sortOperationsByDate(operations: Operation[], order: SortOrder):
   const flip = order === 'asc' ? 1 : -1;
   return [...operations].sort((a, b) => flip * (a.effectiveDate.localeCompare(b.effectiveDate) || a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id)));
 }
+
+/**
+ * Período de Movimientos (2.3b, 06/12): para no saturar la lista se ve un tramo de fechas.
+ * month = este mes · last = el mes pasado · all = todo · custom = Desde / Hasta elegidos (cualquiera puede faltar).
+ * Las fechas son AAAA-MM-DD (fecha efectiva) e incluyen los dos extremos.
+ */
+export type PeriodKind = 'month' | 'last' | 'all' | 'custom';
+export type Period = { kind: PeriodKind; from: string; to: string };
+
+const iso = (year: number, month: number, day: number) => `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+/** Desde / Hasta efectivos de un período, a partir de hoy (AAAA-MM-DD). '' = sin límite. */
+export function periodRange(period: Period, todayIso: string): { from: string; to: string } {
+  const [year, month] = todayIso.split('-').map(Number);
+  if (period.kind === 'month') return { from: iso(year, month, 1), to: iso(year, month, new Date(Date.UTC(year, month, 0)).getUTCDate()) };
+  if (period.kind === 'last') {
+    const [y, m] = month === 1 ? [year - 1, 12] : [year, month - 1];
+    return { from: iso(y, m, 1), to: iso(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate()) };
+  }
+  if (period.kind === 'all') return { from: '', to: '' };
+  // Si el usuario los escribe al revés, se ordenan: el período sigue teniendo sentido.
+  return period.from && period.to && period.from > period.to ? { from: period.to, to: period.from } : { from: period.from, to: period.to };
+}
+
+export function inPeriod(operation: Operation, range: { from: string; to: string }) {
+  return (!range.from || operation.effectiveDate >= range.from) && (!range.to || operation.effectiveDate <= range.to);
+}

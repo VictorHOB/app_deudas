@@ -3,11 +3,13 @@ import { View } from 'react-native';
 import { useFinanceSession, sessionId } from '@/contexts/finance-session';
 import { allocateInOrder, debtTotals, financeTotals, isAdjustment, MAIN_SOURCE_ID, openDebtsFor, parseMoney, sourceBalance, suggestAllocation, transferParts, type Direction, type FinanceAction, type Origin } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
+import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Inactive, Input, LinkButton, Select, StableNote, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { DateField } from './date-field';
 import { BalanceForm, SharedExpenseForm, SourcePicker, TransferForm } from './finance-forms-extra';
-import { IntentGrid, intentsFor, PersonCard, SourceCard, type Intent, type Scope } from './record-context';
+import type { IconName } from './icon';
+import { IntentGrid, intentIcons, intentsFor, PersonCard, SourceCard, type Intent, type Scope } from './record-context';
 
 export type FormTarget = {
   kind: 'person' | 'editPerson' | 'record' | 'income' | 'expense' | 'debt' | 'payment-in' | 'payment-out' | 'shared' | 'settle' | 'increase' | 'forgive' | 'correct' | 'reopen' | 'offset' | 'editDebt' | 'editMoney'
@@ -31,7 +33,7 @@ const asInput = (cents: number) => (cents ? String(cents / 100).replace('.', ','
  * saldo, Transferir); desde Personas o una persona, deudas (Nueva deuda, Cobro, Pago, Gasto compartido).
  * El título de la pantalla sigue a la opción elegida (onTitle).
  */
-export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: FormTarget; onCancel: () => void; onSaved: (message: string, createdPersonId?: string, undoCommand?: string) => void; onTitle?: (title: string) => void }) {
+export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: FormTarget; onCancel: () => void; onSaved: (message: string, createdPersonId?: string, undoCommand?: string) => void; onTitle?: (title: string, icon: IconName) => void }) {
   const { state, commit } = useFinanceSession();
   const colors = useFinanceColors();
   const isRecord = recordKinds.includes(target.kind);
@@ -116,7 +118,8 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
     : intent === 'transfer' ? 'Transferir' : intent === 'shared' ? 'Gasto compartido'
     : intent === 'debt' ? (personName && !newPerson ? `Nueva deuda con ${personName}` : 'Nueva deuda')
     : intent === 'collect' ? (personName ? `Cobro de ${personName}` : 'Cobro') : (personName ? `Pago a ${personName}` : 'Pago');
-  useEffect(() => { if (isRecord) onTitle?.(screenTitle); }, [isRecord, onTitle, screenTitle]);
+  // El icono del título es el de la opción elegida (el mismo de su botón).
+  useEffect(() => { if (isRecord) onTitle?.(screenTitle, intentIcons[intent]); }, [isRecord, onTitle, screenTitle, intent]);
 
   async function submit() {
     if (done.current || submitting.current) return;
@@ -184,7 +187,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
     : isRecord && type === 'debt' ? [...new Set(state.debts.map(item => item.title))].slice(0, 3) : [];
 
   // Cabecera: la de la ficha de donde vienes (fuente o persona) con las opciones donde estaban sus botones.
-  const grid = <IntentGrid intents={intentsFor(scope, state.sources.length)} value={intent} onChange={chooseIntent} />;
+  const grid = <IntentGrid intents={intentsFor(scope)} value={intent} onChange={chooseIntent} sourceCount={state.sources.length} />;
   const header = fixedSource ? <SourceCard sourceId={fixedSource}>{grid}</SourceCard> : fixedPerson ? <PersonCard personId={fixedPerson}>{grid}</PersonCard> : grid;
   const fromHome = scopeOf(target.kind) === 'money' && !target.sourceId;
   const scopeLink = fromHome && <LinkButton label={scope === 'money' ? '¿Es con una persona? Deuda · Cobro · Pago · Gasto compartido →' : '← Solo Mi dinero: entrada o salida'}
@@ -211,8 +214,8 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
     </View>}
 
     {target.kind === 'person' || target.kind === 'editPerson' ? <>
-      <Input label="Nombre de la persona o empresa" value={name} onChangeText={setName} autoCapitalize="words" />
-      <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline placeholder="Una referencia para reconocerla" />
+      <Input label="Nombre de la persona o empresa" value={name} onChangeText={setName} autoCapitalize="words" maxLength={FieldLimits.personName} />
+      <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline maxLength={FieldLimits.personDetail} placeholder="Una referencia para reconocerla" />
       <Help>Puedes tener dos personas con el mismo nombre: cada una conserva su propio historial.</Help>
     </> : <>
       {isRecord && <>
@@ -227,7 +230,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
         {type === 'payment' && !fixedPerson && <Select label="Persona" value={payablePeople(direction).some(person => person.id === personId) ? personId : ''} onChange={value => { setPersonId(value); setManualSplit(false); setOrder([]); }}
           options={[{ value: '', label: 'Elige una persona' }, ...payablePeople(direction).map(person => ({ value: person.id, label: person.name }))]} />}
         {type === 'debt' && !fixedPerson && <>
-          {newPerson ? <Input label="Nombre de la nueva persona" value={name} onChangeText={setName} autoCapitalize="words" />
+          {newPerson ? <Input label="Nombre de la nueva persona" value={name} onChangeText={setName} autoCapitalize="words" maxLength={FieldLimits.personName} />
             : <Select label="Persona" value={personId} onChange={setPersonId}
               options={[{ value: '', label: 'Sin persona' }, ...state.people.map(person => ({ value: person.id, label: person.name }))]} />}
           <LinkButton label={newPerson ? 'Elegir una persona existente' : '+ Crear persona nueva aquí'} onPress={() => { setNewPerson(value => !value); setName(''); }} />
@@ -235,15 +238,16 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
       </>}
 
       <Input label={target.kind === 'correct' ? 'Importe correcto (USD)' : type === 'payment' && isRecord ? (direction === 'receivable' ? 'Importe recibido (USD)' : 'Importe pagado (USD)') : 'Importe (USD)'}
-        value={amount} onChangeText={value => { setAmount(value); setManualSplit(false); }} keyboardType="decimal-pad" placeholder="0,00" hint="Ejemplo: 25 o 25,50" />
-      {target.kind === 'settle' && <LinkButton label={`Todo lo que falta: ${formatMoney(totals!.pending)}`} onPress={() => setAmount(asInput(totals!.pending))} />}
-      {isRecord && type === 'payment' && owed > 0 && <LinkButton label={`Todo lo que ${direction === 'receivable' ? 'me debe' : 'le debo'}: ${formatMoney(owed)}`} onPress={() => { setAmount(asInput(owed)); setManualSplit(false); }} />}
+        value={amount} onChangeText={value => { setAmount(value); setManualSplit(false); }} money placeholder="0,00" hint="Ejemplo: 25 o 25,50" />
+      {target.kind === 'settle' && <LinkButton icon={debt?.direction === 'payable' ? 'pay' : 'collect'} label={`Todo lo que falta: ${formatMoney(totals!.pending)}`} onPress={() => setAmount(asInput(totals!.pending))} />}
+      {isRecord && type === 'payment' && owed > 0 && <LinkButton icon={direction === 'receivable' ? 'collect' : 'pay'} label={`Todo lo que ${direction === 'receivable' ? 'me debe' : 'le debo'}: ${formatMoney(owed)}`} onPress={() => { setAmount(asInput(owed)); setManualSplit(false); }} />}
       <Input label={target.kind === 'correct' ? 'Motivo corto de la corrección' : 'Título'} value={effectiveTitle}
-        onChangeText={value => { setTitle(value); setTitleEdited(true); }} placeholder="Un nombre breve para reconocerlo" />
+        onChangeText={value => { setTitle(value); setTitleEdited(true); }} maxLength={FieldLimits.title} placeholder="Un nombre breve para reconocerlo" />
       {/* Sugerencias de título: el espacio queda reservado aunque no haya, para que al cambiar Entrada/Salida nada salte. */}
       {isRecord && (type === 'money' || type === 'debt') && <View style={[ui.row, { minHeight: 32 }]}>{hints.map(hint => <LinkButton key={hint} label={hint} onPress={() => { setTitle(hint); setTitleEdited(true); }} />)}</View>}
 
-      {isRecord && type === 'payment' && paymentDebts.length > 0 && <View style={[styles.preview, { borderColor: surfaceBorder(colors) }]}>
+      {/* Sin caja propia (auditoría unslop 06/12): una línea fina la separa de lo de arriba. */}
+      {isRecord && type === 'payment' && paymentDebts.length > 0 && <View style={[styles.section, { borderTopColor: surfaceBorder(colors) }]}>
         <View style={[ui.row, { justifyContent: 'space-between' }]}>
           <Copy variant="label" tone="textSecondary">Cómo se reparte entre sus deudas</Copy>
           {(manualSplit || order.length > 0) && <LinkButton label="Repartir automáticamente" onPress={() => { setManualSplit(false); setOrder([]); }} />}
@@ -259,7 +263,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
           const value = allocation.find(entry => entry.debtId === item.id)?.amount ?? 0;
           return <View key={item.id} style={[ui.row, { flexWrap: 'nowrap', alignItems: 'flex-end' }]}>
             <View style={ui.grow}><Copy variant="secondary">{item.title}</Copy><Copy variant="label" tone="textSecondary">Falta {formatMoney(pending)}{value === pending && value > 0 ? ' · quedará saldada' : ''}</Copy></View>
-            <View style={{ width: 120 }}><Input label={`Para ${item.title}`} value={manualSplit ? split[item.id] ?? '' : asInput(value)} keyboardType="decimal-pad" placeholder="0"
+            <View style={{ width: 120 }}><Input label={`Para ${item.title}`} value={manualSplit ? split[item.id] ?? '' : asInput(value)} money placeholder="0"
               onChangeText={text => { setSplit({ ...Object.fromEntries(allocation.map(entry => [entry.debtId, asInput(entry.amount)])), [item.id]: text }); setManualSplit(true); }} /></View>
           </View>;
         })}
@@ -289,7 +293,7 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
         && <SourcePicker label={cash > 0 ? 'Entra en' : cash < 0 ? 'Sale de' : 'Fuente'} value={source} onChange={setSource} />}
       {target.kind !== 'correct' && <DateField label="Fecha" value={date} onChange={setDate} />}
       {showDetail
-        ? <Input label={detailRequired ? 'Detalle · Explica el motivo' : 'Detalle (opcional)'} value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
+        ? <Input label={detailRequired ? 'Detalle · Explica el motivo' : 'Detalle (opcional)'} value={detail} onChangeText={setDetail} multiline maxLength={FieldLimits.detail} placeholder="Información adicional" />
         : <LinkButton icon="add" label="Añadir detalle" onPress={() => setShowDetail(true)} />}
 
       {isRecord && type === 'debt' && (() => {
@@ -367,4 +371,5 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
 const styles = {
   context: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.hair },
   preview: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs },
+  section: { borderTopWidth: Border.regular, paddingTop: Space.sm, gap: Space.xs },
 } as const;

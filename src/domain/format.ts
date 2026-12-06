@@ -1,3 +1,5 @@
+import { FieldLimits } from './limits';
+
 const currency = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
 
 export function formatMoney(cents: number): string {
@@ -24,10 +26,55 @@ export function formatLocalStamp(iso: string) {
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} · ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Lo que el usuario escribe → DD/MM/AAAA: solo dígitos y barras automáticas. */
+/**
+ * Lo que el usuario escribe → DD/MM/AAAA: solo dígitos y «/». Las barras se ponen solas; una «/» escrita
+ * tras un solo dígito lo completa con cero («5/3/2026» → «05/03/2026»). Una «/» final solo queda si la escribió
+ * el usuario (al borrar no se atasca).
+ */
 export function maskDay(text: string) {
-  const digits = text.replace(/\D/g, '').slice(0, 8);
-  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join('/');
+  const parts = ['', '', ''];
+  const size = [2, 2, 4];
+  let index = 0;
+  let slash = false;
+  for (const char of text) {
+    if (char === '/') {
+      if (index < 2 && parts[index].length > 0) { parts[index] = parts[index].padStart(2, '0'); index += 1; slash = true; }
+    } else if (/\d/.test(char)) {
+      if (parts[index].length === size[index]) continue;
+      parts[index] += char;
+      slash = false;
+      if (index < 2 && parts[index].length === 2) index += 1;
+    }
+  }
+  return parts.filter(Boolean).join('/') + (slash ? '/' : '');
+}
+
+/**
+ * Lo que el usuario escribe o pega → importe con coma decimal y como mucho 2 decimales.
+ * Quita «$», espacios, letras y signos. Con «.» y «,» a la vez, el último es el decimal («1.250,50», «1,250.50»).
+ * Un separador repetido es de miles solo si los grupos siguientes tienen 3 dígitos («1.250.000»).
+ * Quita ceros a la izquierda y limita los enteros a FieldLimits.amountDigits (el máximo lo avisa parseMoney).
+ */
+export function maskMoney(text: string) {
+  const clean = text.replace(/[^\d.,]/g, '');
+  if (!clean) return '';
+  const separators = clean.replace(/\d/g, '');
+  let whole = clean;
+  let fraction: string | undefined;
+  if (separators.includes('.') && separators.includes(',')) {
+    const last = Math.max(clean.lastIndexOf('.'), clean.lastIndexOf(','));
+    whole = clean.slice(0, last).replace(/\D/g, '');
+    fraction = clean.slice(last + 1).replace(/\D/g, '');
+  } else if (separators.length === 1) {
+    [whole, fraction] = clean.split(/[.,]/);
+  } else if (separators.length > 1) {
+    const groups = clean.split(/[.,]/);
+    if (groups.slice(1).every(group => group.length === 3)) whole = groups.join('');
+    else { whole = groups[0]; fraction = groups.slice(1).join(''); }
+  }
+  whole = whole.replace(/^0+(?=\d)/, '').slice(0, FieldLimits.amountDigits);
+  if (fraction === undefined) return whole;
+  return `${whole || '0'},${fraction.slice(0, 2)}`;
 }
 
 /** DD/MM/AAAA → AAAA-MM-DD, o '' si está incompleta o no existe (31/02). */

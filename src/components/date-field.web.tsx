@@ -5,6 +5,7 @@ import { Border, ControlSize, Radius, Space, Typography } from '@/constants/visu
 import { today } from '@/domain/format';
 import { DayTextInput } from './date-text';
 import { Chip, useFinanceColors } from './finance-ui';
+import { Icon } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 
 const yesterday = () => { const date = new Date(); date.setDate(date.getDate() - 1); return today(date); };
@@ -23,7 +24,7 @@ export function DateField({ label, value, onChange, optional = false }: { label:
       <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}: abrir calendario`} hoverBackground={colors.hover}
         onPress={() => { const input = picker.current; if (input) { if (typeof input.showPicker === 'function') input.showPicker(); else input.click(); } }}
         style={[styles.calendar, { borderColor: colors.border }]}>
-        <Text style={[Typography.body, { color: colors.accent }]}>▦</Text>
+        <Icon name="calendar" size={20} color={colors.accent} />
       </InteractivePressable>
       {/* Selector nativo del navegador, invisible: el botón lo abre. */}
       {createElement('input', { ref: picker, type: 'date', value, tabIndex: -1, 'aria-hidden': true,

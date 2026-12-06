@@ -5,6 +5,7 @@ import { semanticPalette } from '@/constants/palettes';
 import { BottomTabInset } from '@/constants/theme';
 import { Border, ControlSize, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { maskMoney } from '@/domain/format';
 import { Icon, type IconName } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 export { FinanceSelect as Select } from './finance-select';
@@ -62,7 +63,7 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} aria-pressed={selected}
     accessibilityState={{ selected }} onPress={onPress} hoverBackground={selected ? undefined : colors.hover}
     style={[ui.chip, { backgroundColor: selected ? colors.backgroundSelected : 'transparent', borderColor: selected ? colors.accent : surfaceBorder(colors) }]}>
-    <Text style={[Typography.label, { color: selected ? colors.accent : colors.textSecondary, fontWeight: selected ? '600' : '400', textAlign: 'center' }]}>{selected ? '✓ ' : ''}{label}</Text>
+    <Text style={[Typography.label, { color: selected ? colors.accent : colors.textSecondary, fontWeight: selected ? '600' : '400', textAlign: 'center' }]}>{label}</Text>
   </InteractivePressable>;
 }
 
@@ -104,7 +105,7 @@ export function ListRow({ children, onPress, label }: { children: ReactNode; onP
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
     hoverBackground={colors.hover} style={[ui.row, ui.listRow, { borderTopColor: surfaceBorder(colors) }]}>
     <View style={[ui.grow, { gap: Space.xxs }]}>{children}</View>
-    <Text accessible={false} style={[Typography.section, { color: colors.textSecondary }]}>›</Text>
+    <Icon name="chevron" size={20} color={colors.textSecondary} />
   </InteractivePressable>;
 }
 
@@ -156,7 +157,8 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
   return <View ref={anchor} collapsable={false} style={{ alignSelf: 'flex-start' }}>
     <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}. Abre una explicación`} accessibilityState={{ expanded: !!position }}
       onPress={open} hoverBackground={colors.hover} style={ui.link}>
-      <View style={ui.iconLabel}><Icon name="help" size={16} color={colors.accent} /><Text style={[Typography.label, { color: colors.accent }]}>{label}</Text></View>
+      {/* La ayuda va en gris: el color de acento queda para las acciones (auditoría unslop 06/12). */}
+      <View style={ui.iconLabel}><Icon name="help" size={16} color={colors.textSecondary} /><Text style={[Typography.label, { color: colors.textSecondary }]}>{label}</Text></View>
     </InteractivePressable>
     <Modal visible={!!position} transparent animationType="fade" onRequestClose={() => setPosition(null)}>
       <Pressable accessibilityLabel="Cerrar explicación" style={StyleSheet.absoluteFill} onPress={() => setPosition(null)} />
@@ -220,13 +222,22 @@ export function ErrorText({ children }: { children: ReactNode }) {
   </View>;
 }
 
-export function Input({ label, hint, ...props }: ComponentProps<typeof TextInput> & { label: string; hint?: string }) {
+/**
+ * Campo de texto. money: solo importes (máscara maskMoney: dígitos, una coma y 2 decimales).
+ * Con maxLength en un campo de varias líneas se reserva una línea para el contador, que aparece al 80 %.
+ */
+export function Input({ label, hint, money, ...props }: ComponentProps<typeof TextInput> & { label: string; hint?: string; money?: boolean }) {
   const colors = useFinanceColors();
   const id = useId();
   const [focused, setFocused] = useState(false);
+  const max = props.maxLength;
+  const length = props.value?.length ?? 0;
+  const counter = !!props.multiline && !!max;
   return <View style={ui.field}>
     <Text nativeID={id} style={[Typography.secondary, { color: colors.text }]}>{label}</Text>
-    <TextInput {...props} accessibilityLabel={label} accessibilityLabelledBy={id}
+    <TextInput {...props} {...(money ? { keyboardType: 'decimal-pad' as const, inputMode: 'decimal' as const,
+      onChangeText: (text: string) => props.onChangeText?.(maskMoney(text)) } : null)}
+      accessibilityLabel={label} accessibilityLabelledBy={id}
       placeholderTextColor={colors.textSecondary} selectionColor={colors.accent}
       onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
       onBlur={(event) => { setFocused(false); props.onBlur?.(event); }}
@@ -235,6 +246,8 @@ export function Input({ label, hint, ...props }: ComponentProps<typeof TextInput
         backgroundColor: colors.background,
       }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), props.style]} />
     {!!hint && <Copy variant="label" tone="textSecondary">{hint}</Copy>}
+    {counter && <Text style={[Typography.label, { color: length >= max! ? colors.danger : colors.textSecondary, textAlign: 'right' }]}
+      accessibilityLiveRegion="polite">{length >= max! * 0.8 ? `${length} de ${max}` : ' '}</Text>}
   </View>;
 }
 
@@ -266,7 +279,8 @@ export const ui = StyleSheet.create({
   // Las celdas de una fila tienen la misma altura aunque un texto ocupe dos líneas.
   cellFill: { alignItems: 'stretch', justifyContent: 'center' },
   link: { minHeight: 32, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: Space.xxs, borderRadius: Radius.small },
-  listRow: { borderTopWidth: Border.regular, paddingVertical: Space.sm, paddingHorizontal: Space.sm, borderRadius: Radius.small, flexWrap: 'nowrap' },
+  // Filas de lista (auditoría unslop 06/12): solo una línea fina entre filas, sin esquinas: no son cajas dentro de la tarjeta.
+  listRow: { borderTopWidth: Border.regular, paddingVertical: Space.sm, paddingHorizontal: Space.xs, flexWrap: 'nowrap' },
   badge: { borderWidth: Border.regular, borderRadius: Radius.capsule, paddingHorizontal: Space.xs, paddingVertical: Space.hair, alignSelf: 'flex-start' },
   bubble: { position: 'absolute', borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs,
     boxShadow: '0px 4px 16px rgba(0, 0, 0, 0.25)' },

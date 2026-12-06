@@ -49,6 +49,7 @@ export function ScreenFrame({ title, subtitle, back, settings = false, register,
   const canRegister = !!register && !loading && !loadError;
   const floating = native || width < 600;
   const keyboard = useKeyboardOpen();
+  // «Registrar» siempre abre el formulario con lo que tienes delante ya elegido (persona o fuente).
   const openRegister = () => register && universe.openForm(register);
   // Al entrar o volver a un universo (Inicio, Personas, Movimientos), siempre desde arriba. Las fichas y
   // formularios se abren arriba y conservan su posición al volver de un formulario.

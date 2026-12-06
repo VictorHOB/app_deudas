@@ -43,6 +43,7 @@ const glyphs = {
   forgive: ['volunteer_activism', 'hand.raised'],
   increase: ['add_circle', 'plus.circle'],
   back: ['arrow_back', 'chevron.left'],
+  chevron: ['chevron_right', 'chevron.right'],
 } as const;
 
 export type IconName = keyof typeof glyphs;

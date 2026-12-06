@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { sessionId, useFinanceSession } from '@/contexts/finance-session';
 import { allocateInOrder, debtTotals, financeTotals, MAIN_SOURCE_ID, openDebtsFor, parseMoney, personTotals, sourceBalance, sourceNameTaken, sourceOf, type Direction, type FinanceAction } from '@/domain/finance';
 import { formatMoney, today } from '@/domain/format';
+import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
 import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, StableNote, Surface, ui, useFinanceColors } from './finance-ui';
 import { DateField } from './date-field';
@@ -56,7 +57,7 @@ function Preview({ children }: { children: ReactNode }) {
 
 function DetailField({ value, onChange, label = 'Detalle (opcional)' }: { value: string; onChange: (value: string) => void; label?: string }) {
   const [open, setOpen] = useState(!!value);
-  return open ? <Input label={label} value={value} onChangeText={onChange} multiline placeholder="Información adicional" />
+  return open ? <Input label={label} value={value} onChangeText={onChange} multiline maxLength={FieldLimits.detail} placeholder="Información adicional" />
     : <LinkButton label={`+ Añadir ${label.toLowerCase().replace(' (opcional)', '')}`} onPress={() => setOpen(true)} />;
 }
 
@@ -114,8 +115,8 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
 
   return <Surface>
     {header}
-    <Input label="Total del gasto (USD)" value={total} onChangeText={setTotal} keyboardType="decimal-pad" placeholder="0,00" />
-    <Input label="Título" value={title} onChangeText={setTitle} placeholder="Ej.: Cena de cumpleaños" />
+    <Input label="Total del gasto (USD)" value={total} onChangeText={setTotal} money placeholder="0,00" />
+    <Input label="Título" value={title} onChangeText={setTitle} maxLength={FieldLimits.title} placeholder="Ej.: Cena de cumpleaños" />
 
     <Copy variant="label" tone="textSecondary">¿Quién pagó?</Copy>
     <ButtonGrid columns={2}>
@@ -135,7 +136,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
       </View>
       <View style={[ui.row, { flexWrap: 'nowrap', alignItems: 'flex-end' }]}>
         <View style={[ui.grow, { paddingBottom: Space.sm }]}><Copy variant="cardTitle">Yo</Copy></View>
-        <View style={{ width: 110 }}><Input label="Mi parte" value={mine} onChangeText={setMine} keyboardType="decimal-pad" placeholder="0" /></View>
+        <View style={{ width: 110 }}><Input label="Mi parte" value={mine} onChangeText={setMine} money placeholder="0" /></View>
         <View style={styles.removeSlot} />
       </View>
       {rows.map(row => {
@@ -143,7 +144,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
         return <View key={row.key} style={[ui.row, { flexWrap: 'nowrap', alignItems: 'flex-end' }]}>
           <View style={ui.grow}><Select label="Persona" value={row.personId} onChange={value => update(row.key, { personId: value })}
             options={[{ value: '', label: 'Elige una persona' }, ...state.people.filter(person => !taken.has(person.id)).map(person => ({ value: person.id, label: person.name }))]} /></View>
-          <View style={{ width: 110 }}><Input label="Su parte" value={row.amount} onChangeText={text => update(row.key, { amount: text })} keyboardType="decimal-pad" placeholder="0" /></View>
+          <View style={{ width: 110 }}><Input label="Su parte" value={row.amount} onChangeText={text => update(row.key, { amount: text })} money placeholder="0" /></View>
           <View style={styles.removeSlot}>{rows.length > 1 && <LinkButton label="✕" accessibilityLabel={`Quitar ${state.people.find(person => person.id === row.personId)?.name ?? 'esta fila'} del reparto`}
             onPress={() => setRows(list => list.filter(item => item.key !== row.key))} />}</View>
         </View>;
@@ -249,7 +250,7 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
       <OrderPicker label="Me debe" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
     </View>
     <Copy variant="cardTitle">Se cruza: {formatMoney(amount)}</Copy>
-    <Input label="Título" value={title} onChangeText={setTitle} />
+    <Input label="Título" value={title} onChangeText={setTitle} maxLength={FieldLimits.title} />
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
     {amount > 0 && <Preview>
@@ -286,7 +287,7 @@ export function SourceForm({ sourceId, onCancel, onSaved, onDeleted }: { sourceI
   const removable = !!editing && !editing.main && !state.operations.some(op => sourceOf(op) === editing.id);
   if (sourceId && !editing) return <Surface><Copy>No se encuentra la fuente.</Copy></Surface>;
   return <Surface>
-    <Input label="Nombre de la fuente" value={name} onChangeText={setName} autoCapitalize="words" placeholder="Ej.: Banco, Efectivo, Caja chica" />
+    <Input label="Nombre de la fuente" value={name} onChangeText={setName} autoCapitalize="words" maxLength={FieldLimits.sourceName} placeholder="Ej.: Banco, Efectivo, Caja chica" />
     {taken && <Copy variant="secondary" tone="danger">Ya hay una fuente con ese nombre.</Copy>}
     <Help>Una fuente es un lugar donde tienes dinero: una cuenta de banco, la cartera o una caja chica. Mi dinero es la suma de todas. Ejemplo: Banco $300 y Efectivo $50 dan Mi dinero $350.</Help>
     {editing?.main && <Copy variant="secondary" tone="textSecondary">Es la fuente principal: se le puede cambiar el nombre, pero no eliminarla.</Copy>}
@@ -319,25 +320,27 @@ export function BalanceForm({ header, sourceId, fixed = false, onCancel, onSaved
   const [date, setDate] = useState(today);
   const current = sourceBalance(state, source);
   const name = state.sources.find(item => item.id === source)?.name ?? '';
-  const target = real.trim() === '0' ? 0 : centsOrZero(real);
-  const typed = real.trim() !== '' && (target > 0 || real.trim() === '0');
-  const diff = typed ? target - current : 0;
+  // El saldo real puede ser 0 («0», «0,00»): se lee aparte de los importes, que deben ser mayores que cero.
+  const target = (() => { try { return parseMoney(real, true); } catch { return null; } })();
+  const typed = target !== null;
+  const diff = target !== null ? target - current : 0;
   return <Surface>
     {header}
     {!fixed && <SourcePicker value={source} onChange={setSource} />}
     <Copy variant="secondary">Según la app, {name} tiene {formatMoney(current)}. Escribe el saldo real (lo que dice tu banco o lo que cuentas en efectivo). La diferencia se registra sola, así no tienes que anotar cada gasto pequeño.</Copy>
     <Copy variant="secondary" tone="accent">Consejo: primero corrige o anula los registros equivocados y actualiza al final. Si actualizas antes, esa corrección se contaría dos veces.</Copy>
-    <Input label="Saldo real (USD)" value={real} onChangeText={setReal} keyboardType="decimal-pad" placeholder="0,00" />
+    <Input label="Saldo real (USD)" value={real} onChangeText={setReal} money placeholder="0,00" />
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
     <Preview>
-      <Copy tone={typed && diff === 0 ? 'textSecondary' : 'text'}>{!typed ? 'Escribe el saldo real para ver la diferencia.' : diff === 0 ? 'Coincide: no hay nada que actualizar.' : `Actualización de saldo a ${formatMoney(target)}`}</Copy>
-      <Copy tone={!typed || diff === 0 ? 'textSecondary' : diff > 0 ? 'income' : 'expense'}>{typed && diff !== 0 ? `${diff > 0 ? '+' : '−'}${formatMoney(Math.abs(diff))} · ` : ''}{name}: {formatMoney(current)} → {typed ? formatMoney(target) : '…'}</Copy>
+      <Copy tone={typed && diff === 0 ? 'textSecondary' : 'text'}>{!typed ? 'Escribe el saldo real para ver la diferencia.' : diff === 0 ? 'Coincide: no hay nada que actualizar.' : `Actualización de saldo a ${formatMoney(target ?? 0)}`}</Copy>
+      <Copy tone={!typed || diff === 0 ? 'textSecondary' : diff > 0 ? 'income' : 'expense'}>{typed && diff !== 0 ? `${diff > 0 ? '+' : '−'}${formatMoney(Math.abs(diff))} · ` : ''}{name}: {formatMoney(current)} → {target !== null ? formatMoney(target) : '…'}</Copy>
     </Preview>
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
-      if (!typed) throw new Error('Escribe el saldo real.');
+      if (real.trim() === '') throw new Error('Escribe el saldo real.');
+      const balance = parseMoney(real, true);
       if (diff === 0) throw new Error('Coincide con el saldo de la app: no hay nada que actualizar.');
-      return { type: 'balance', id, sourceId: source, balance: target, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
+      return { type: 'balance', id, sourceId: source, balance, detail, effectiveDate: date, recordedAt: new Date().toISOString() };
     }, 'Saldo actualizado.', true)} />
   </Surface>;
 }
@@ -363,8 +366,8 @@ export function TransferForm({ header, sourceId, initialAmount = '', initialTitl
     {header}
     <SourcePicker label="Sale de" value={from} onChange={value => { setFrom(value); if (value === to) setTo(state.sources.find(item => item.id !== value)?.id ?? ''); }} />
     <SourcePicker label="Entra en" value={to} onChange={setTo} exclude={from} />
-    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
-    <Input label="Título" value={shownTitle} onChangeText={setTitle} />
+    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} money placeholder="0,00" />
+    <Input label="Título" value={shownTitle} onChangeText={setTitle} maxLength={FieldLimits.title} />
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
     {!!to && <Preview>
@@ -395,10 +398,10 @@ export function EditMoneyForm({ operationId, onCancel, onSaved }: { operationId:
   const delta = op.cash === 0 ? 0 : (op.kind === 'expense' ? -1 : 1) * (cents - op.amount);
   return <Surface>
     <Copy variant="secondary" tone="textSecondary">Editando {moneyNames[op.kind]}{op.cash === 0 ? ' histórica (no cambia el saldo)' : ''}.</Copy>
-    <Input label="Título" value={title} onChangeText={setTitle} />
-    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00" />
+    <Input label="Título" value={title} onChangeText={setTitle} maxLength={FieldLimits.title} />
+    <Input label="Importe (USD)" value={amount} onChangeText={setAmount} money placeholder="0,00" />
     <DateField label="Fecha" value={date} onChange={setDate} />
-    <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
+    <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline maxLength={FieldLimits.detail} placeholder="Información adicional" />
     <DetailField value={reason} onChange={setReason} label="Motivo del cambio (opcional)" />
     {cents > 0 && cents !== op.amount && delta !== 0 && <Preview>
       <Copy tone={delta > 0 ? 'income' : 'expense'}>Mi dinero: {delta > 0 ? '+' : '−'}{formatMoney(Math.abs(delta))} → {formatMoney(financeTotals(state).current + delta)}</Copy>
@@ -430,12 +433,12 @@ export function EditDebtForm({ debtId, onCancel, onSaved }: { debtId: string; on
   const cashDelta = opening.origin === 'money' ? (receivable ? -1 : 1) * (cents - opening.amount) : 0;
 
   return <Surface>
-    <Input label="Título" value={title} onChangeText={setTitle} />
-    <Input label="Importe inicial (USD)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0,00"
+    <Input label="Título" value={title} onChangeText={setTitle} maxLength={FieldLimits.title} />
+    <Input label="Importe inicial (USD)" value={amount} onChangeText={setAmount} money placeholder="0,00"
       hint={totals.closed > 0 ? `Ya ${receivable ? 'cobrado' : 'pagado'} o perdonado: ${formatMoney(totals.closed)}. No puede quedar por debajo.` : undefined} />
     <DateField label="Fecha en que empezó" value={date} onChange={setDate} />
     <DateField label="Vence (opcional)" value={due} onChange={setDue} optional />
-    <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline placeholder="Información adicional" />
+    <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline maxLength={FieldLimits.detail} placeholder="Información adicional" />
     <DetailField value={reason} onChange={setReason} label="Motivo del cambio (opcional)" />
     {cents > 0 && cents !== opening.amount && <Preview>
       <Copy>Total {formatMoney(totals.total)} → {formatMoney(newTotal)} · Falta {formatMoney(newTotal - totals.closed)}</Copy>

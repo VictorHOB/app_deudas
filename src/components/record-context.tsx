@@ -5,7 +5,7 @@ import { useFinanceSession } from '@/contexts/finance-session';
 import { personTotals, sourceBalance } from '@/domain/finance';
 import { formatMoney } from '@/domain/format';
 import { Space, Typography } from '@/constants/visual-tokens';
-import { Badge, ButtonGrid, Copy, ui, useFinanceColors } from './finance-ui';
+import { Badge, ButtonGrid, Copy, Inactive, ui, useFinanceColors } from './finance-ui';
 import { Icon, type IconName } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 
@@ -29,12 +29,20 @@ export const intentLabels: Record<Intent, string> = {
 
 /**
  * Orden fijo, en filas de dos: Entrada | Salida / Actualizar saldo | Transferir ·
- * Nueva deuda | Gasto compartido (crean deudas) / Pago | Cobro (las cierran, lado a lado).
+ * Nueva deuda | Gasto compartido (crean deudas) / Cobro | Pago (las cierran, lado a lado; me deben → debo, como «Me debe» a la izquierda).
  * La ficha de persona usa este mismo arreglo; «Cruzar cuentas» va debajo, a lo ancho, solo en la ficha.
  */
-export function intentsFor(scope: Scope, sourceCount: number): Intent[] {
-  return scope === 'money' ? ['income', 'expense', 'balance', ...(sourceCount > 1 ? ['transfer' as const] : [])] : ['debt', 'shared', 'pay', 'collect'];
+export function intentsFor(scope: Scope): Intent[] {
+  return scope === 'money' ? ['income', 'expense', 'balance', 'transfer'] : ['debt', 'shared', 'collect', 'pay'];
 }
+
+/**
+ * «Transferir» siempre está en su sitio (opción A, 04/12): con una sola fuente se ve atenuado y explica qué falta,
+ * como «Cruzar cuentas». Así no queda un hueco y nada se mueve al crear la segunda fuente.
+ */
+export const intentUnavailable = (intent: Intent, sourceCount: number) => intent === 'transfer' && sourceCount < 2;
+export const intentLabel = (intent: Intent, sourceCount: number) =>
+  intentUnavailable(intent, sourceCount) ? 'Transferir · con 2 fuentes' : intentLabels[intent];
 
 export function Metric({ label, amount, tone = 'text' }: { label: string; amount: number; tone?: 'text' | 'income' | 'expense' | 'textSecondary' }) {
   return <View style={{ flexGrow: 1, gap: Space.xxs }}><Copy variant="label" tone="textSecondary">{label}</Copy><Copy variant="result" tone={amount === 0 ? 'textSecondary' : tone}>{formatMoney(amount)}</Copy></View>;
@@ -86,9 +94,11 @@ export function ModeButton({ label, selected, onPress, icon }: { label: string; 
   </InteractivePressable>;
 }
 
-export function IntentGrid({ intents, value, onChange }: { intents: Intent[]; value: Intent; onChange: (intent: Intent) => void }) {
+export function IntentGrid({ intents, value, onChange, sourceCount }: { intents: Intent[]; value: Intent; onChange: (intent: Intent) => void; sourceCount: number }) {
   if (intents.length < 2) return null;
   return <ButtonGrid columns={2}>
-    {intents.map(intent => <ModeButton key={intent} icon={intentIcons[intent]} label={intentLabels[intent]} selected={value === intent} onPress={() => onChange(intent)} />)}
+    {intents.map(intent => <Inactive key={intent} when={intentUnavailable(intent, sourceCount)}>
+      <ModeButton icon={intentIcons[intent]} label={intentLabel(intent, sourceCount)} selected={value === intent} onPress={() => onChange(intent)} />
+    </Inactive>)}
   </ButtonGrid>;
 }

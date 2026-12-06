@@ -10,7 +10,8 @@ import { backupFileName, createBackup, parseBackup, type BackupSummary } from '@
 import { keepSafetyCopy, pickBackupFile, saveBackupFile } from '@/data/backup-file';
 import { SCHEMA_VERSION } from '@/data/database';
 import { moneyOverview } from '@/domain/money-overview';
-import { formatDay, formatLocalStamp, formatMoney } from '@/domain/format';
+import { formatDay, formatLocalStamp, formatMoney, today } from '@/domain/format';
+import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
 import { FinanceForm, type FormTarget } from './finance-form';
@@ -19,10 +20,11 @@ import { DebtList, MovementAmount, OperationList, groupOf, kindLabelOf, personNa
 import { ActionButton, Badge, ButtonGrid, Chip, Copy, ErrorText, Help, Inactive, InfoSheet, Input, LinkButton, ListRow, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { InteractivePressable } from './interactive-pressable';
 import { ScreenFrame } from './screen-frame';
-import { Icon } from './icon';
+import { Icon, type IconName } from './icon';
 import { Avatar, SortBar, useListSort, type SortOption } from './list-controls';
-import { filterPeople, sortOperationsByDate, sortPeople, type PeopleFilter } from '@/domain/sorting';
-import { Balances, intentIcons, intentLabels, intentsFor, Metric, PersonCard, SourceCard, type Intent } from './record-context';
+import { filterPeople, inPeriod, periodRange, sortOperationsByDate, sortPeople, type PeopleFilter, type Period, type PeriodKind } from '@/domain/sorting';
+import { DateField } from './date-field';
+import { Balances, intentIcons, intentLabel, intentLabels, intentsFor, intentUnavailable, Metric, PersonCard, SourceCard, type Intent } from './record-context';
 
 const normalized = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase();
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
@@ -199,8 +201,10 @@ export function SourceScreen() {
   return <ScreenFrame title={source.name} icon="source" subtitle={source.main ? 'Fuente principal' : 'Fuente'} back={universe.title}>
     <Surface>
       <SourceCard sourceId={source.id}><ButtonGrid columns={2}>
-        {intentsFor('money', state.sources.length).map(intent => <ActionButton key={intent} icon={intentIcons[intent]} label={intentLabels[intent]}
-          onPress={() => universe.openForm({ kind: intent, sourceId: source.id })} />)}
+        {intentsFor('money').map(intent => <Inactive key={intent} when={intentUnavailable(intent, state.sources.length)}>
+          <ActionButton icon={intentIcons[intent]} label={intentLabel(intent, state.sources.length)}
+            onPress={() => universe.openForm({ kind: intent, sourceId: source.id })} />
+        </Inactive>)}
       </ButtonGrid></SourceCard>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <LinkButton icon="edit" label="Editar fuente" onPress={() => universe.openForm({ kind: 'editSource', sourceId: source.id })} />
@@ -226,7 +230,7 @@ export function PeopleScreen() {
   const filters: { id: PeopleFilter; label: string }[] = [{ id: 'pending', label: 'Con deudas' }, { id: 'all', label: 'Todas' }, { id: 'receivable', label: 'Me deben' }, { id: 'payable', label: 'Debo' }];
   return <ScreenFrame title="Personas" icon="people" register={{ kind: 'debt' }}>
     <ActionButton icon="personAdd" label="Nueva persona" onPress={() => universe.openForm({ kind: 'person' })} />
-    <Input label="Buscar personas" value={query} onChangeText={setQuery} placeholder="Nombre o referencia" />
+    <Input label="Buscar personas" value={query} onChangeText={setQuery} maxLength={FieldLimits.search} placeholder="Nombre o referencia" />
     <ButtonGrid columns={2}>
       {filters.map(option => <Chip key={option.id} label={option.label} selected={filter === option.id} onPress={() => setFilter(option.id)} />)}
     </ButtonGrid>
@@ -237,7 +241,7 @@ export function PeopleScreen() {
         return <View key={item.id} style={[styles.personCell, width < 760 && styles.singleCell]}><InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`Ver persona: ${item.name}`}
           onPress={() => universe.openPerson(item.id, 'Personas')} hoverBackground={colors.backgroundSelected} style={[ui.surface, { flexGrow: 1, backgroundColor: colors.backgroundElement, borderColor: surfaceBorder(colors) }]}>
           <View style={[ui.row, { flexWrap: 'nowrap' }]}><Avatar id={item.id} name={item.name} /><View style={ui.grow}><Copy variant="section">{item.name}</Copy></View>
-            <Text accessible={false} style={[Typography.section, { color: colors.textSecondary }]}>›</Text></View>
+            <Icon name="chevron" size={20} color={colors.textSecondary} /></View>
           {!!item.detail && <Copy variant="secondary" tone="textSecondary">{item.detail}</Copy>}
           <Balances receivable={totals.receivable} payable={totals.payable} />
         </InteractivePressable></View>;
@@ -274,7 +278,7 @@ export function PersonScreen() {
     <Surface>
       {/* Mismo arreglo y orden que el formulario (intentsFor): cada botón queda en el mismo sitio al entrar. */}
       <PersonCard personId={person.id}><ButtonGrid columns={2}>
-        {intentsFor('person', state.sources.length).map(intent => <ActionButton key={intent} icon={intentIcons[intent]} label={intentLabels[intent]}
+        {intentsFor('person').map(intent => <ActionButton key={intent} icon={intentIcons[intent]} label={intentLabels[intent]}
           primary={intent === 'collect' ? totals.receivable > 0 : intent === 'pay' ? totals.receivable === 0 && totals.payable > 0 : false}
           onPress={() => open(personIntentKinds[intent] ?? 'debt')} />)}
       </ButtonGrid></PersonCard>
@@ -293,6 +297,20 @@ export function PersonScreen() {
 }
 
 // ───────────── Movimientos ─────────────
+// Período de Movimientos: por defecto este mes (no satura); se recuerda mientras la app está abierta.
+let rememberedPeriod: Period = { kind: 'month', from: '', to: '' };
+const periodOptions: { kind: PeriodKind; label: string }[] = [
+  { kind: 'month', label: 'Este mes' }, { kind: 'last', label: 'Mes pasado' }, { kind: 'all', label: 'Todo' }, { kind: 'custom', label: 'Fechas' }];
+const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function periodText(period: Period, range: { from: string; to: string }) {
+  if (period.kind === 'all') return 'Todas las fechas';
+  if (period.kind !== 'custom') { const [year, month] = range.from.split('-'); const name = monthNames[Number(month) - 1]; return `${name.charAt(0).toUpperCase()}${name.slice(1)} de ${year}`; }
+  if (range.from && range.to) return `Del ${formatDay(range.from)} al ${formatDay(range.to)}`;
+  if (range.from) return `Desde el ${formatDay(range.from)}`;
+  if (range.to) return `Hasta el ${formatDay(range.to)}`;
+  return 'Elige desde y hasta (o deja uno vacío)';
+}
+
 export function MovementsScreen() {
   const { state, commit, saving, notify } = useFinanceSession();
   const colors = useFinanceColors();
@@ -302,18 +320,35 @@ export function MovementsScreen() {
   const [sort, setSort] = useListSort('movements', { key: 'activity', order: 'desc' });
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [error, setError] = useState('');
+  const [period, setPeriodState] = useState<Period>(rememberedPeriod);
+  const setPeriod = (next: Period) => { rememberedPeriod = next; setPeriodState(next); };
+  const range = periodRange(period, today());
   const search = normalized(query);
   const matches = (op: Operation) => normalized(`${op.title} ${op.detail} ${personNameOf(state, op)} ${state.debts.find(item => item.id === op.debtId)?.title ?? ''}`).includes(search);
   const ordered = sortOperationsByDate(state.operations, sort.order).filter(matches);
-  const found = ordered.filter(op => filter === 'all' || (filter === 'cash' && op.cash !== 0) || (filter === 'nocash' && op.cash === 0));
+  const byType = ordered.filter(op => filter === 'all' || (filter === 'cash' && op.cash !== 0) || (filter === 'nocash' && op.cash === 0));
+  // El período se aplica al historial; Deudas abiertas y Anulados muestran todo (hay que poder verlos y eliminarlos).
+  const found = byType.filter(op => inPeriod(op, range));
+  const outside = byType.filter(op => !op.voided).length - found.filter(op => !op.voided).length;
   const voided = ordered.filter(op => op.voided);
   const pending = state.debts.filter(item => !debtVoided(state, item.id) && debtTotals(state, item.id).pending > 0)
     .filter(item => normalized(`${item.title} ${state.people.find(p => p.id === item.personId)?.name ?? ''}`).includes(search));
   const filters = [{ id: 'all', label: 'Todos' }, { id: 'cash', label: 'Con dinero' }, { id: 'nocash', label: 'Sin dinero' }, { id: 'pending', label: 'Deudas abiertas' }, { id: 'voided', label: `Anulados${voided.length ? ` (${voided.length})` : ''}` }];
   return <ScreenFrame title="Movimientos" icon="movements" register={{ kind: 'record' }}>
-    <Input label="Buscar movimientos" value={query} onChangeText={setQuery} placeholder="Título, detalle o persona" />
+    <Input label="Buscar movimientos" value={query} onChangeText={setQuery} maxLength={FieldLimits.search} placeholder="Título, detalle o persona" />
     <ButtonGrid columns={3}>{filters.map(option => <Chip key={option.id} label={option.label} selected={filter === option.id}
       onPress={() => { setFilter(option.id); setConfirmPurge(false); setError(''); }} />)}</ButtonGrid>
+    <Inactive when={filter === 'pending' || filter === 'voided'}>
+      <View style={ui.column}>
+        <Copy variant="label" tone="textSecondary">Período</Copy>
+        <ButtonGrid columns={2}>{periodOptions.map(option => <Chip key={option.kind} label={option.label} selected={period.kind === option.kind}
+          onPress={() => setPeriod({ ...period, kind: option.kind })} />)}</ButtonGrid>
+        {period.kind === 'custom' && <>
+          <DateField label="Desde" optional value={period.from} onChange={from => setPeriod({ ...period, from })} />
+          <DateField label="Hasta" optional value={period.to} onChange={to => setPeriod({ ...period, to })} />
+        </>}
+      </View>
+    </Inactive>
     <Inactive when={filter === 'pending'}><SortBar options={movementSorts} value={sort} onChange={setSort} /></Inactive>
     {filter === 'pending' ? <Surface><Copy variant="section">Deudas abiertas · {pending.length}</Copy><DebtList debts={pending} /></Surface>
       : filter === 'voided' ? <Surface>
@@ -336,6 +371,8 @@ export function MovementsScreen() {
         <OperationList operations={voided} showVoided collapse={false} />
       </Surface>
       : <Surface><Copy variant="section">Historial · {found.filter(op => !op.voided).length}</Copy>
+        <Copy variant="label" tone="textSecondary">{periodText(period, range)}{outside > 0 ? ` · ${outside} fuera de este período` : ''}</Copy>
+        {outside > 0 && found.length === 0 && <LinkButton icon="sortTime" label="Ver todas las fechas" onPress={() => setPeriod({ ...period, kind: 'all' })} />}
         <Help label="Cómo leer el historial">Cada fila es un hecho. El importe en verde entró a Mi dinero y en naranja salió; en gris no movió dinero (por ejemplo, registrar una deuda que ya existía). Un cobro repartido entre varias deudas aparece en una sola fila.</Help>
         <OperationList operations={found} /></Surface>}
   </ScreenFrame>;
@@ -368,11 +405,11 @@ export function DebtScreen() {
       {voided ? <Copy tone="textSecondary">Esta deuda se anuló porque su registro inicial era un error. Ya no cuenta en los saldos.</Copy> : <>
         <ButtonGrid>
           {totals.pending > 0
-            ? <ActionButton label={receivable ? 'Registrar cobro' : 'Registrar pago'} primary onPress={() => universe.openForm({ kind: 'settle', debtId: debt.id })} />
-            : <ActionButton label="Reabrir deuda" primary onPress={() => universe.openForm({ kind: 'reopen', debtId: debt.id })} />}
-          {totals.pending > 0 && <ActionButton label="Ampliar deuda" onPress={() => universe.openForm({ kind: 'increase', debtId: debt.id })} />}
-          {totals.pending > 0 && <ActionButton label="Perdonar parte" onPress={() => universe.openForm({ kind: 'forgive', debtId: debt.id })} />}
-          <ActionButton label="Editar deuda" onPress={() => universe.openForm({ kind: 'editDebt', debtId: debt.id })} />
+            ? <ActionButton icon={receivable ? 'collect' : 'pay'} label={receivable ? 'Registrar cobro' : 'Registrar pago'} primary onPress={() => universe.openForm({ kind: 'settle', debtId: debt.id })} />
+            : <ActionButton icon="reopen" label="Reabrir deuda" primary onPress={() => universe.openForm({ kind: 'reopen', debtId: debt.id })} />}
+          {totals.pending > 0 && <ActionButton icon="increase" label="Ampliar deuda" onPress={() => universe.openForm({ kind: 'increase', debtId: debt.id })} />}
+          {totals.pending > 0 && <ActionButton icon="forgive" label="Perdonar parte" onPress={() => universe.openForm({ kind: 'forgive', debtId: debt.id })} />}
+          <ActionButton icon="edit" label="Editar deuda" onPress={() => universe.openForm({ kind: 'editDebt', debtId: debt.id })} />
         </ButtonGrid>
         {debt.direction === 'payable' && <Toggle label="Pago obligatorio" value={debt.mandatory} onChange={async value => {
           const failure = await commit({ type: 'mandatory', id: sessionId(), debtId: debt.id, value });
@@ -469,7 +506,7 @@ export function OperationScreen() {
         <Copy tone={cash === 0 ? 'textSecondary' : cash > 0 ? 'expense' : 'income'}>Mi dinero: {cash === 0 ? 'sin cambio' : signed(-cash)} · Quedaría en {formatMoney(all.current - cash)}</Copy>
         {voidSet.filter(op => op.kind === 'opening').length > 1 ? <Copy>Se anularán las {voidSet.filter(op => op.kind === 'opening').length} deudas de este registro.</Copy>
           : !!linked && voidSet.some(op => op.kind === 'opening') && <Copy>La deuda «{linked.title}» quedará anulada.</Copy>}
-        <Input label="Motivo de la anulación" value={reason} onChangeText={setReason} placeholder="Ej.: importe duplicado por error" />
+        <Input label="Motivo de la anulación" value={reason} onChangeText={setReason} maxLength={FieldLimits.voidReason} placeholder="Ej.: importe duplicado por error" />
         {!!error && <ErrorText>{error}</ErrorText>}
         <ButtonGrid columns={2}>
           <ActionButton label="Cancelar" disabled={saving} onPress={() => { setMode('idle'); setError(''); }} />
@@ -500,6 +537,13 @@ export function OperationScreen() {
 }
 
 // ───────────── Formularios ─────────────
+const formIcons: Partial<Record<string, IconName>> = {
+  person: 'personAdd', editPerson: 'edit', collect: 'collect', pay: 'pay', increase: 'increase', forgive: 'forgive', correct: 'edit',
+  reopen: 'reopen', offset: 'offset', editDebt: 'edit', editMoney: 'edit', source: 'sourceAdd', editSource: 'edit',
+  balance: 'balance', transfer: 'transfer', income: 'income', expense: 'expense', record: 'expense', debt: 'debt',
+  'payment-in': 'collect', 'payment-out': 'pay', shared: 'shared',
+};
+
 export function RecordScreen() {
   const params = useLocalSearchParams<{ kind?: string; personId?: string; debtId?: string; operationId?: string; sourceId?: string }>();
   const { notify } = useFinanceSession();
@@ -507,7 +551,8 @@ export function RecordScreen() {
   const target = { kind: (param(params.kind) || 'record') as FormTarget['kind'], personId: param(params.personId) || undefined, debtId: param(params.debtId) || undefined, operationId: param(params.operationId) || undefined, sourceId: param(params.sourceId) || undefined };
   const { state } = useFinanceSession();
   const [live, setLive] = useState('');
-  const onTitle = useCallback((value: string) => setLive(value), []);
+  const [liveIcon, setLiveIcon] = useState<IconName | undefined>();
+  const onTitle = useCallback((value: string, icon: IconName) => { setLive(value); setLiveIcon(icon); }, []);
   const settleDebt = state.debts.find(item => item.id === target.debtId);
   const fixedSource = state.sources.find(item => item.id === target.sourceId);
   const fixedPerson = state.people.find(item => item.id === target.personId);
@@ -520,22 +565,24 @@ export function RecordScreen() {
     : target.kind === 'income' || target.kind === 'expense' || target.kind === 'record' ? `${target.kind === 'income' ? 'Entrada' : 'Salida'} · ${(fixedSource ?? state.sources[0])?.name ?? ''}`
     : target.kind === 'debt' ? (fixedPerson ? `Nueva deuda con ${fixedPerson.name}` : 'Nueva deuda') : target.kind === 'payment-in' ? (fixedPerson ? `Cobro de ${fixedPerson.name}` : 'Cobro')
     : target.kind === 'payment-out' ? (fixedPerson ? `Pago a ${fixedPerson.name}` : 'Pago') : target.kind === 'shared' ? 'Gasto compartido' : 'Nuevo movimiento');
+  // Icono del título: el del concepto (el mismo de su botón). En Registrar sigue a la opción elegida.
+  const icon: IconName | undefined = liveIcon ?? formIcons[target.kind === 'settle' ? (settleDebt?.direction === 'payable' ? 'pay' : 'collect') : target.kind];
   const saved = (message: string, createdPersonId?: string, undo?: string) => {
     notify(message, undo);
     // Persona nueva: se sustituye el formulario por su ficha (Atrás vuelve a donde estabas).
     if (target.kind === 'person' && createdPersonId) router.replace(`${universe.base}/persona/${createdPersonId}?from=${encodeURIComponent(universe.title)}` as never);
     else router.back();
   };
-  if (target.kind === 'offset' && target.personId) return <ScreenFrame title={title} back="Cancelar">
+  if (target.kind === 'offset' && target.personId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
     <OffsetForm personId={target.personId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'source' || target.kind === 'editSource') return <ScreenFrame title={title} back="Cancelar">
+  if (target.kind === 'source' || target.kind === 'editSource') return <ScreenFrame title={title} icon={icon} back="Cancelar">
     <SourceForm sourceId={target.kind === 'editSource' ? target.sourceId : undefined} onCancel={() => router.back()} onSaved={saved}
       onDeleted={message => { notify(message); if (router.canDismiss()) router.dismissAll(); else router.back(); }} /></ScreenFrame>;
-  if (target.kind === 'editMoney' && target.operationId) return <ScreenFrame title={title} back="Cancelar">
+  if (target.kind === 'editMoney' && target.operationId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
     <EditMoneyForm operationId={target.operationId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'editDebt' && target.debtId) return <ScreenFrame title={title} back="Cancelar">
+  if (target.kind === 'editDebt' && target.debtId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
     <EditDebtForm debtId={target.debtId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  return <ScreenFrame title={title} subtitle={subtitle} back="Cancelar">
+  return <ScreenFrame title={title} icon={icon} subtitle={subtitle} back="Cancelar">
     <FinanceForm target={target} onCancel={() => router.back()} onSaved={saved} onTitle={onTitle} />
   </ScreenFrame>;
 }

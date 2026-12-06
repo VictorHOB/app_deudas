@@ -6,6 +6,7 @@ import { Border, ControlSize, Radius, Space, Typography } from '@/constants/visu
 import { today } from '@/domain/format';
 import { DayTextInput } from './date-text';
 import { Chip, useFinanceColors } from './finance-ui';
+import { Icon } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 
 const toDate = (value: string) => {
@@ -27,7 +28,7 @@ export function DateField({ label, value, onChange, optional = false }: { label:
       <DayTextInput label={label} value={value} onChange={onChange} optional={optional} />
       <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}: abrir calendario`} onPress={() => setOpen(true)}
         hoverBackground={colors.hover} style={[styles.calendar, { borderColor: colors.border }]}>
-        <Text style={[Typography.body, { color: colors.accent }]}>▦</Text>
+        <Icon name="calendar" size={20} color={colors.accent} />
       </InteractivePressable>
     </View>
     <View style={styles.row}>
