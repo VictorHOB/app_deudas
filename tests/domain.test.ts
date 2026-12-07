@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { planTransition } from '../src/data/transition';
 import { createBackup, parseBackup } from '../src/data/backup';
-import { maskDay, maskMoney, parseDay } from '../src/domain/format';
+import { daysAgoText, daysSince, formatMoney, maskDay, maskMoney, moneyCopyText, parseDay } from '../src/domain/format';
 import { FieldLimits } from '../src/domain/limits';
 import { moneyOverview } from '../src/domain/money-overview';
 import { defaultOrder, filterPeople, inPeriod, periodRange, personBalance, personLastActivity, sortOperationsByDate, sortPeople } from '../src/domain/sorting';
@@ -652,6 +652,24 @@ test('Movimientos por fecha: recientes primero o antiguos primero (desempate por
     record({ kind: 'income', amount: 300, effectiveDate: '2026-11-02', recordedAt: '2026-11-26T00:00:00.000Z' }));
   assert.deepEqual(sortOperationsByDate(s.operations, 'desc').map(op => op.amount), [300, 100, 200]);
   assert.deepEqual(sortOperationsByDate(s.operations, 'asc').map(op => op.amount), [200, 100, 300]);
+});
+
+test('Última copia: días completos y texto (hoy, ayer, hace N días)', () => {
+  const now = new Date('2026-12-07T10:00:00Z');
+  assert.equal(daysSince('2026-12-07T08:00:00Z', now), 0);
+  assert.equal(daysSince('2026-12-06T09:59:00Z', now), 1);
+  assert.equal(daysSince('2026-11-27T10:00:00Z', now), 10);
+  assert.equal(daysSince('2026-12-08T10:00:00Z', now), 0, 'una fecha futura (reloj cambiado) no da negativo');
+  assert.equal(daysAgoText(0), 'hoy');
+  assert.equal(daysAgoText(1), 'ayer');
+  assert.equal(daysAgoText(12), 'hace 12 días');
+});
+
+test('Copiar un importe: solo el número (sin signo, $ ni punto de miles)', () => {
+  assert.equal(moneyCopyText('+$25,50'), '25,50');
+  assert.equal(moneyCopyText('−$1.250,00'), '1250,00');
+  assert.equal(moneyCopyText(' $0,00 '), '0,00');
+  assert.equal(moneyCopyText(formatMoney(99999999)), '999999,99');
 });
 
 for (const result of results) console.log(`${result.ok ? '✔' : '✘'} ${result.name}${result.error ? `\n    ${result.error}` : ''}`);

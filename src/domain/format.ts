@@ -86,3 +86,22 @@ export function parseDay(text: string) {
   const date = new Date(`${iso}T12:00:00Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso && Number(year) >= 1900 ? iso : '';
 }
+
+/** Días completos entre una fecha-hora ISO y ahora (nunca negativo). */
+export function daysSince(iso: string, now = new Date()) {
+  return Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 86_400_000));
+}
+
+/** «hoy», «ayer» o «hace N días». */
+export function daysAgoText(days: number) {
+  return days === 0 ? 'hoy' : days === 1 ? 'ayer' : `hace ${days} días`;
+}
+
+/**
+ * Lo que se copia al mantener pulsado un importe (Q2, revisión móvil 07/12; decisión del autor: solo el número).
+ * Sin signo, sin «$» y sin punto de miles, con coma decimal como en la app: «−$1.250,50» → «1250,50».
+ * Así se pega en el importe de otra app (banco, hoja de cálculo). Si el banco pide punto decimal, se cambia aquí.
+ */
+export function moneyCopyText(shown: string) {
+  return shown.replace(/[^\d,]/g, '');
+}

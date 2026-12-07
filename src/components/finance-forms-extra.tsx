@@ -6,7 +6,7 @@ import { allocateInOrder, debtTotals, financeTotals, MAIN_SOURCE_ID, openDebtsFo
 import { formatMoney, today } from '@/domain/format';
 import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
-import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Select, StableNote, Surface, ui, useFinanceColors } from './finance-ui';
+import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Input, LinkButton, Receipt, ReceiptLine, Select, StableNote, Surface, ui, useFinanceColors } from './finance-ui';
 import { DateField } from './date-field';
 
 type Saved = (message: string, createdPersonId?: string, undoCommand?: string) => void;
@@ -48,11 +48,9 @@ function Footer({ saving, error, onCancel, onSave }: { saving: boolean; error: s
   </>;
 }
 
+/** «Así queda» con la firma de recibo (igual que en el formulario principal). */
 function Preview({ children }: { children: ReactNode }) {
-  const colors = useFinanceColors();
-  return <View style={[styles.box, { borderColor: surfaceBorder(colors), backgroundColor: colors.background }]}>
-    <Copy variant="label" tone="textSecondary">Así queda</Copy>{children}
-  </View>;
+  return <Receipt title="Así queda">{children}</Receipt>;
 }
 
 function DetailField({ value, onChange, label = 'Detalle (opcional)' }: { value: string; onChange: (value: string) => void; label?: string }) {
@@ -129,7 +127,7 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
       <Copy variant="secondary" tone="textSecondary">También si usé su tarjeta o su dinero: le quedaré debiendo a esa persona y Mi dinero no cambia.</Copy>
     </>}
 
-    <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
+    <View style={[styles.section, { borderTopColor: surfaceBorder(colors) }]}>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <Copy variant="label" tone="textSecondary">Reparto</Copy>
         <Help>Reparte el total entre los que tienen parte en el gasto, incluida la mía: se guarda cuando las partes suman el total. Si no tengo parte (solo pagué y luego me devuelven), dejo mi parte en 0. Ejemplo: una cena de $60 donde Ana, Luis y yo ponemos $20 cada uno.</Help>
@@ -175,9 +173,9 @@ export function SharedExpenseForm({ header, footer, initialPersonId, initialTitl
 
     {<Preview>
       {moves
-        ? <Copy tone="expense">Mi dinero: −{formatMoney(totalCents)} → {formatMoney(financeTotals(state).current - totalCents)}</Copy>
-        : <Copy tone="textSecondary">Mi dinero: sin cambio</Copy>}
-      {payer === 'other' && !!payerName && <Copy>Le deberé a {payerName}: {formatMoney(totalCents - payerShare)}</Copy>}
+        ? <ReceiptLine label="Mi dinero" tone="expense" value={`−${formatMoney(totalCents)} → ${formatMoney(financeTotals(state).current - totalCents)}`} />
+        : <ReceiptLine label="Mi dinero" tone="textSecondary" value="sin cambio" />}
+      {payer === 'other' && !!payerName && <ReceiptLine label={`Le deberé a ${payerName}`} value={formatMoney(totalCents - payerShare)} />}
       <Copy>Me deberán: {formatMoney(owedToMe)}{owedToMe > 0 ? ` (${debtors} ${debtors === 1 ? 'persona' : 'personas'})` : ''}</Copy>
       {payer === 'me'
         ? <StableNote tone="textSecondary" index={withCash ? 0 : 1} texts={[`Mi parte (${formatMoney(myShare)}) queda como gasto mío.`, `Mi parte (${formatMoney(myShare)}) queda anotada como gasto histórico.`]} />
@@ -243,10 +241,10 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
       <Copy variant="secondary">{person.name} me debe {formatMoney(totals.receivable)} y yo le debo {formatMoney(totals.payable)}.</Copy>
       <Help>Descuenta lo que me debe de lo que le debo, sin mover dinero. Ejemplo: si Ana me debe $20 y yo le debo $5, al cruzar cuentas mi deuda queda saldada y Ana pasa a deberme $15. Toca las deudas en el orden en que quieres saldarlas (1º, 2º…): las primeras se saldan completas y la última recibe lo que sobra. Toca otra vez una deuda para quitarla.</Help>
     </View>
-    <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
+    <View style={[styles.section, { borderTopColor: surfaceBorder(colors) }]}>
       <OrderPicker label="Le debo" direction="payable" personId={personId} order={payableOrder} onChange={setPayableOrder} allocated={allocated} />
     </View>
-    <View style={[styles.box, { borderColor: surfaceBorder(colors) }]}>
+    <View style={[styles.section, { borderTopColor: surfaceBorder(colors) }]}>
       <OrderPicker label="Me debe" direction="receivable" personId={personId} order={receivableOrder} onChange={setReceivableOrder} allocated={allocated} />
     </View>
     <Copy variant="cardTitle">Se cruza: {formatMoney(amount)}</Copy>
@@ -254,9 +252,9 @@ export function OffsetForm({ personId, onCancel, onSaved }: { personId: string; 
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
     {amount > 0 && <Preview>
-      <Copy tone="textSecondary">Mi dinero: sin cambio</Copy>
-      <Copy>Me deberá: {formatMoney(totals.receivable - amount)}</Copy>
-      <Copy>Le deberé: {formatMoney(totals.payable - amount)}</Copy>
+      <ReceiptLine label="Mi dinero" tone="textSecondary" value="sin cambio" />
+      <ReceiptLine label="Me deberá" value={formatMoney(totals.receivable - amount)} />
+      <ReceiptLine label="Le deberé" value={formatMoney(totals.payable - amount)} />
     </Preview>}
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
       if (amount <= 0) throw new Error('Elige al menos una deuda de cada lado.');
@@ -371,9 +369,9 @@ export function TransferForm({ header, sourceId, initialAmount = '', initialTitl
     <DateField label="Fecha" value={date} onChange={setDate} />
     <DetailField value={detail} onChange={setDetail} />
     {!!to && <Preview>
-      <Copy tone="expense">{nameOf(from)}: {formatMoney(sourceBalance(state, from))} → {formatMoney(sourceBalance(state, from) - cents)}</Copy>
-      <Copy tone="income">{nameOf(to)}: {formatMoney(sourceBalance(state, to))} → {formatMoney(sourceBalance(state, to) + cents)}</Copy>
-      <Copy tone="textSecondary">Mi dinero: sin cambio</Copy>
+      <ReceiptLine label={nameOf(from)} tone="expense" value={`${formatMoney(sourceBalance(state, from))} → ${formatMoney(sourceBalance(state, from) - cents)}`} />
+      <ReceiptLine label={nameOf(to)} tone="income" value={`${formatMoney(sourceBalance(state, to))} → ${formatMoney(sourceBalance(state, to) + cents)}`} />
+      <ReceiptLine label="Mi dinero" tone="textSecondary" value="sin cambio" />
     </Preview>}
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => {
       if (!to) throw new Error('Elige a qué fuente entra.');
@@ -404,7 +402,7 @@ export function EditMoneyForm({ operationId, onCancel, onSaved }: { operationId:
     <Input label="Detalle (opcional)" value={detail} onChangeText={setDetail} multiline maxLength={FieldLimits.detail} placeholder="Información adicional" />
     <DetailField value={reason} onChange={setReason} label="Motivo del cambio (opcional)" />
     {cents > 0 && cents !== op.amount && delta !== 0 && <Preview>
-      <Copy tone={delta > 0 ? 'income' : 'expense'}>Mi dinero: {delta > 0 ? '+' : '−'}{formatMoney(Math.abs(delta))} → {formatMoney(financeTotals(state).current + delta)}</Copy>
+      <ReceiptLine label="Mi dinero" tone={delta > 0 ? 'income' : 'expense'} value={`${delta > 0 ? '+' : '−'}${formatMoney(Math.abs(delta))} → ${formatMoney(financeTotals(state).current + delta)}`} />
     </Preview>}
     <Copy variant="secondary" tone="textSecondary">El historial guarda lo que cambias (antes → después).</Copy>
     <Footer saving={saving} error={error} onCancel={onCancel} onSave={() => void run(id => ({ type: 'editMoney', id, operationId: op.id, title, detail,
@@ -455,4 +453,5 @@ const styles = {
   removeSlot: { width: 40, alignItems: 'center' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
   box: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs },
+  section: { borderTopWidth: Border.regular, paddingTop: Space.sm, gap: Space.xs },
 } as const;

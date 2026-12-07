@@ -1,8 +1,8 @@
 import Constants from 'expo-constants';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useAppTheme } from '@/contexts/app-theme';
 import { useCallback, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { useFinanceSession, sessionId } from '@/contexts/finance-session';
 import { debtTotals, debtVoided, financeTotals, personTotals, purgeScope, sharedParts, sourceBalance, sourceOf, voidGroup, type FinanceState, type Operation } from '@/domain/finance';
@@ -14,17 +14,17 @@ import { formatDay, formatLocalStamp, formatMoney, today } from '@/domain/format
 import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
+import { backupAgo, BackupReminderDays, daysSince, markBackupDone, useLastBackup } from '@/contexts/last-backup';
 import { FinanceForm, type FormTarget } from './finance-form';
 import { EditDebtForm, EditMoneyForm, OffsetForm, SourceForm } from './finance-forms-extra';
 import { DebtList, MovementAmount, OperationList, groupOf, kindLabelOf, personNameOf, sharedSummary, signed, sortedOperations, sourceNameOf, transferRoute } from './finance-lists';
-import { ActionButton, Badge, ButtonGrid, Chip, Copy, ErrorText, Help, Inactive, InfoSheet, Input, LinkButton, ListRow, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
-import { InteractivePressable } from './interactive-pressable';
+import { ActionButton, Badge, ButtonGrid, Chip, confirmDiscard, Copy, DraftContext, ErrorText, Help, Inactive, InfoSheet, Input, LinkButton, ListRow, Receipt, ReceiptLine, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { ScreenFrame } from './screen-frame';
 import { Icon, type IconName } from './icon';
 import { Avatar, SortBar, useListSort, type SortOption } from './list-controls';
 import { filterPeople, inPeriod, periodRange, sortOperationsByDate, sortPeople, type PeopleFilter, type Period, type PeriodKind } from '@/domain/sorting';
 import { DateField } from './date-field';
-import { Balances, intentIcons, intentLabel, intentLabels, intentsFor, intentUnavailable, Metric, PersonCard, SourceCard, type Intent } from './record-context';
+import { intentIcons, intentLabel, intentLabels, intentsFor, intentUnavailable, Metric, PersonCard, SourceCard, type Intent } from './record-context';
 
 const normalized = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase();
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
@@ -41,7 +41,24 @@ export function HomeScreen() {
     <HomeOverview />
     <SourcesPanel />
     <Surface><Copy variant="section">Últimos movimientos</Copy><OperationList operations={recent} /></Surface>
+    <BackupReminder />
   </ScreenFrame>;
+}
+
+/**
+ * Aviso suave al final de Inicio (A2): solo si hay datos y la última copia fuera de la app tiene más de
+ * 7 días (o nunca se hizo). Va al final para no mover nada de lo de arriba.
+ */
+function BackupReminder() {
+  const { state } = useFinanceSession();
+  const universe = useUniverse();
+  const last = useLastBackup();
+  if (last === undefined || state.operations.length === 0) return null;
+  if (last && daysSince(last) < BackupReminderDays) return null;
+  return <Surface>
+    <Copy variant="secondary">{last ? `Tu última copia fue ${backupAgo(last)}.` : 'Todavía no has guardado una copia fuera de la app.'} Si pierdes el teléfono, la copia es lo único que conserva tus datos.</Copy>
+    <LinkButton icon="settings" label="Hacer una copia en Configuración" onPress={universe.openSettings} />
+  </Surface>;
 }
 
 // ───────────── Configuración ─────────────
@@ -77,11 +94,14 @@ function BackupPanel() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const current = financeTotals(state);
+  const last = useLastBackup();
 
   async function exportAll() {
     setError(''); setBusy(true);
     try {
       const where = await saveBackupFile(backupFileName(), JSON.stringify(createBackup(state, SCHEMA_VERSION), null, 2));
+      // Solo cuenta como «última copia» la que quedó fuera de la app (carpeta elegida o descarga).
+      if (where) await markBackupDone();
       notify(where ?? 'Copia guardada solo dentro de la app (no elegiste carpeta).');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'No se pudo exportar.');
@@ -112,6 +132,7 @@ function BackupPanel() {
   return <Surface>
     <Copy variant="section">Copia de seguridad</Copy>
     <Copy variant="secondary" tone="textSecondary">{state.people.length} personas · {state.debts.length} deudas · {state.operations.length} movimientos</Copy>
+    <Copy variant="secondary" tone={last === null ? 'expense' : 'textSecondary'}>{last === undefined ? ' ' : last ? `Última copia fuera de la app: ${formatLocalStamp(last)} (${backupAgo(last)})` : 'Todavía no has guardado una copia fuera de la app.'}</Copy>
     <ButtonGrid columns={2}>
       <ActionButton label={busy && !pending ? 'Trabajando…' : 'Exportar copia'} disabled={busy || saving} onPress={() => void exportAll()} />
       <ActionButton label="Importar copia" disabled={busy || saving} onPress={() => void chooseFile()} />
@@ -179,7 +200,7 @@ function SourcesPanel() {
       <Copy variant="section">Fuentes</Copy>
       <Help>Una fuente es un lugar donde tienes dinero: un banco, la cartera o una caja chica. Mi dinero es la suma de todas. Para pasar dinero de una a otra usa «Transferir»: Mi dinero no cambia.</Help>
     </View>
-    {state.sources.map(source => <ListRow key={source.id} label={`Ver fuente: ${source.name}`} onPress={() => universe.openSource(source.id, 'Inicio')}>
+    {state.sources.map(source => <ListRow key={source.id} label={`${source.name}, saldo ${formatMoney(sourceBalance(state, source.id))}`} onPress={() => universe.openSource(source.id, 'Inicio')}>
       <View style={[ui.row, { flexWrap: 'nowrap' }]}>
         <View style={ui.grow}><Copy variant="cardTitle">{source.name}</Copy></View>
         <Copy variant="value" tone={sourceBalance(state, source.id) < 0 ? 'expense' : 'text'}>{formatMoney(sourceBalance(state, source.id))}</Copy>
@@ -219,9 +240,7 @@ export function SourceScreen() {
 // ───────────── Personas ─────────────
 export function PeopleScreen() {
   const { state } = useFinanceSession();
-  const colors = useFinanceColors();
   const universe = useUniverse();
-  const { width } = useWindowDimensions();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<PeopleFilter>('pending');
   const [sort, setSort] = useListSort('people', { key: 'name', order: 'asc' });
@@ -235,23 +254,45 @@ export function PeopleScreen() {
       {filters.map(option => <Chip key={option.id} label={option.label} selected={filter === option.id} onPress={() => setFilter(option.id)} />)}
     </ButtonGrid>
     <SortBar options={peopleSorts} value={sort} onChange={setSort} />
-    <View style={[styles.peopleGrid, width < 760 && styles.singleColumn]}>
-      {people.map(item => {
-        const totals = personTotals(state, item.id);
-        return <View key={item.id} style={[styles.personCell, width < 760 && styles.singleCell]}><InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`Ver persona: ${item.name}`}
-          onPress={() => universe.openPerson(item.id, 'Personas')} hoverBackground={colors.backgroundSelected} style={[ui.surface, { flexGrow: 1, backgroundColor: colors.backgroundElement, borderColor: surfaceBorder(colors) }]}>
-          <View style={[ui.row, { flexWrap: 'nowrap' }]}><Avatar id={item.id} name={item.name} /><View style={ui.grow}><Copy variant="section">{item.name}</Copy></View>
-            <Icon name="chevron" size={20} color={colors.textSecondary} /></View>
-          {!!item.detail && <Copy variant="secondary" tone="textSecondary">{item.detail}</Copy>}
-          <Balances receivable={totals.receivable} payable={totals.payable} />
-        </InteractivePressable></View>;
-      })}
-    </View>
+    {/* Filas compactas (auditoría unslop 06/12): inicial · nombre · lo que me debe / le debo a la derecha. */}
+    {people.length > 0 && <Surface>
+      <Copy variant="label" tone="textSecondary">{people.length === 1 ? '1 persona' : `${people.length} personas`}</Copy>
+      <View>
+        {people.map(item => {
+          const totals = personTotals(state, item.id);
+          return <ListRow key={item.id} label={personSpoken(item.name, totals.receivable, totals.payable)} onPress={() => universe.openPerson(item.id, 'Personas')}>
+            <View style={[ui.row, { flexWrap: 'nowrap' }]}>
+              <Avatar id={item.id} name={item.name} />
+              <View style={ui.grow}>
+                <Copy variant="cardTitle" lines={1}>{item.name}</Copy>
+                {!!item.detail && <Copy variant="label" tone="textSecondary" lines={1}>{item.detail}</Copy>}
+              </View>
+              <PersonFigures receivable={totals.receivable} payable={totals.payable} />
+            </View>
+          </ListRow>;
+        })}
+      </View>
+    </Surface>}
     {people.length === 0 && <Surface>
       <Copy>{state.people.length === 0 ? 'Todavía no hay nadie. Agrega a quien te preste o te deba: Ana, Luis, un compañero…' : 'No encontré a nadie así.'}</Copy>
       {state.people.length > 0 && <ActionButton label="Ver todas las personas" onPress={() => { setQuery(''); setFilter('all'); }} />}
     </Surface>}
   </ScreenFrame>;
+}
+
+/** Lo que me debe y lo que le debo, alineado a la derecha de la fila (una línea por sentido). */
+/** Lo mismo que PersonFigures, dicho para el lector de pantalla: «Ana, me debe $25,50». */
+function personSpoken(name: string, receivable: number, payable: number) {
+  const parts = [receivable > 0 && `me debe ${formatMoney(receivable)}`, payable > 0 && `le debo ${formatMoney(payable)}`].filter(Boolean);
+  return `${name}, ${parts.length ? parts.join(' y ') : 'al día'}`;
+}
+
+function PersonFigures({ receivable, payable }: { receivable: number; payable: number }) {
+  if (receivable === 0 && payable === 0) return <Copy variant="label" tone="textSecondary">Al día</Copy>;
+  return <View style={{ alignItems: 'flex-end' }}>
+    {receivable > 0 && <View style={styles.figureLine}><Copy variant="label" tone="textSecondary">Me debe</Copy><Copy variant="figure" tone="income">{formatMoney(receivable)}</Copy></View>}
+    {payable > 0 && <View style={styles.figureLine}><Copy variant="label" tone="textSecondary">Le debo</Copy><Copy variant="figure" tone="expense">{formatMoney(payable)}</Copy></View>}
+  </View>;
 }
 
 const peopleSorts: SortOption[] = [
@@ -474,7 +515,7 @@ export function OperationScreen() {
           if (!debt) return <View key={part.id} style={[ui.row, { flexWrap: 'nowrap' }]}>
             <View style={ui.grow}><Copy variant="secondary">Mi parte · gasto</Copy></View><Copy variant="secondary">{formatMoney(part.amount)}</Copy></View>;
           const pending = debtTotals(state, debt.id).pending;
-          return <ListRow key={part.id} label={`Abrir deuda: ${debt.title}`} onPress={() => universe.openDebt(debt.id, operation.title)}>
+          return <ListRow key={part.id} label={`${group.kind === 'shared' ? `${who ?? 'Sin persona'}, ${side.toLowerCase()}` : debt.title}, ${formatMoney(part.amount)}. ${pending === 0 ? 'Saldada' : `Falta ${formatMoney(pending)}`}`} onPress={() => universe.openDebt(debt.id, operation.title)}>
             <View style={[ui.row, { flexWrap: 'nowrap' }]}>
               <View style={ui.grow}><Copy variant="secondary">{group.kind === 'shared' ? `${who ?? 'Sin persona'} · ${side}` : group.kind === 'offset' ? `${side} · ${debt.title}` : debt.title}</Copy></View>
               <Copy variant="secondary">{formatMoney(part.amount)}</Copy>
@@ -485,9 +526,13 @@ export function OperationScreen() {
       </View>}
       {!!operation.voided && <Copy tone="textSecondary">Anulado el {formatLocalStamp(operation.voided.at)} · {operation.voided.reason}.{operation.cash === 0 ? '' : ` Antes: ${signed(grouped ? groupCash : operation.cash)} en Mi dinero.`}</Copy>}
       <Copy>{operation.detail || 'Sin detalle adicional.'}</Copy>
-      <Copy variant="secondary" tone="textSecondary">Fecha: {formatDay(operation.effectiveDate)} · Registrado: {formatLocalStamp(operation.recordedAt)}</Copy>
-      {linked && !grouped && <><Copy variant="secondary">Deuda: {linked.title} · Falta {formatMoney(debtTotals(state, linked.id).pending)}</Copy>
-        <ActionButton label="Ver la deuda" onPress={() => universe.openDebt(linked.id, operation.title)} /></>}
+      <Receipt>
+        <ReceiptLine label="Fecha" value={formatDay(operation.effectiveDate)} />
+        <ReceiptLine label="Registrado" tone="textSecondary" value={formatLocalStamp(operation.recordedAt)} />
+        {operation.cash !== 0 && !transfer && state.sources.length > 1 && <ReceiptLine label="Fuente" tone="textSecondary" value={sourceNameOf(state, operation) ?? 'Mi dinero'} />}
+        {linked && !grouped && <ReceiptLine label={`Deuda · ${linked.title}`} value={`Falta ${formatMoney(debtTotals(state, linked.id).pending)}`} />}
+      </Receipt>
+      {linked && !grouped && <ActionButton label="Ver la deuda" onPress={() => universe.openDebt(linked.id, operation.title)} />}
       {operation.revisions?.map((revision, index) => <View key={index} style={[{ gap: Space.xxs }, styles.revision, { borderLeftColor: surfaceBorder(colors) }]}>
         <Copy variant="cardTitle">{revision.title === 'Edición' ? 'Edición' : `Corrección · ${revision.title}`}</Copy>
         {revision.before !== revision.after && <Copy>Importe: {formatMoney(revision.before)} → {formatMoney(revision.after)}</Copy>}
@@ -567,24 +612,34 @@ export function RecordScreen() {
     : target.kind === 'payment-out' ? (fixedPerson ? `Pago a ${fixedPerson.name}` : 'Pago') : target.kind === 'shared' ? 'Gasto compartido' : 'Nuevo movimiento');
   // Icono del título: el del concepto (el mismo de su botón). En Registrar sigue a la opción elegida.
   const icon: IconName | undefined = liveIcon ?? formIcons[target.kind === 'settle' ? (settleDebt?.direction === 'payable' ? 'pay' : 'collect') : target.kind];
+  // Borrador (A1): con algo escrito, Atrás / Cancelar preguntan antes de descartarlo. Al cambiar de pestaña
+  // no se pregunta ni se descarta: el formulario espera con lo escrito hasta volver.
+  const [draft, setDraft] = useState(false);
+  const markDraft = useCallback(() => setDraft(true), []);
+  const allowLeave = usePreventRemove(draft, ({ data, repeat }) => {
+    if (data.action.type === 'POP_TO_TOP') return;
+    confirmDiscard(() => { setDraft(false); repeat(); });
+  });
   const saved = (message: string, createdPersonId?: string, undo?: string) => {
+    allowLeave();
     notify(message, undo);
     // Persona nueva: se sustituye el formulario por su ficha (Atrás vuelve a donde estabas).
     if (target.kind === 'person' && createdPersonId) router.replace(`${universe.base}/persona/${createdPersonId}?from=${encodeURIComponent(universe.title)}` as never);
     else router.back();
   };
-  if (target.kind === 'offset' && target.personId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
-    <OffsetForm personId={target.personId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'source' || target.kind === 'editSource') return <ScreenFrame title={title} icon={icon} back="Cancelar">
+  const wrap = (node: ReactNode) => <DraftContext value={markDraft}>{node}</DraftContext>;
+  if (target.kind === 'offset' && target.personId) return wrap(<ScreenFrame title={title} icon={icon} back="Cancelar">
+    <OffsetForm personId={target.personId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>);
+  if (target.kind === 'source' || target.kind === 'editSource') return wrap(<ScreenFrame title={title} icon={icon} back="Cancelar">
     <SourceForm sourceId={target.kind === 'editSource' ? target.sourceId : undefined} onCancel={() => router.back()} onSaved={saved}
-      onDeleted={message => { notify(message); if (router.canDismiss()) router.dismissAll(); else router.back(); }} /></ScreenFrame>;
-  if (target.kind === 'editMoney' && target.operationId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
-    <EditMoneyForm operationId={target.operationId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  if (target.kind === 'editDebt' && target.debtId) return <ScreenFrame title={title} icon={icon} back="Cancelar">
-    <EditDebtForm debtId={target.debtId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>;
-  return <ScreenFrame title={title} icon={icon} subtitle={subtitle} back="Cancelar">
+      onDeleted={message => { allowLeave(); notify(message); if (router.canDismiss()) router.dismissAll(); else router.back(); }} /></ScreenFrame>);
+  if (target.kind === 'editMoney' && target.operationId) return wrap(<ScreenFrame title={title} icon={icon} back="Cancelar">
+    <EditMoneyForm operationId={target.operationId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>);
+  if (target.kind === 'editDebt' && target.debtId) return wrap(<ScreenFrame title={title} icon={icon} back="Cancelar">
+    <EditDebtForm debtId={target.debtId} onCancel={() => router.back()} onSaved={saved} /></ScreenFrame>);
+  return wrap(<ScreenFrame title={title} icon={icon} subtitle={subtitle} back="Cancelar">
     <FinanceForm target={target} onCancel={() => router.back()} onSaved={saved} onTitle={onTitle} />
-  </ScreenFrame>;
+  </ScreenFrame>);
 }
 
 const styles = StyleSheet.create({
@@ -593,10 +648,7 @@ const styles = StyleSheet.create({
   dangerBox: { borderWidth: Border.regular, borderRadius: Radius.small, padding: Space.sm },
   revision: { borderLeftWidth: Border.selected, paddingLeft: Space.sm },
   parts: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xxs },
-  peopleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.md },
-  personCell: { flexGrow: 1, flexBasis: '45%', minWidth: 0 },
-  singleColumn: { flexDirection: 'column', flexWrap: 'nowrap' },
-  singleCell: { flexBasis: 'auto', flexGrow: 0, width: '100%' },
+  figureLine: { flexDirection: 'row', alignItems: 'baseline', gap: Space.xs },
   summaryRow: { flexDirection: 'row', gap: Space.sm, alignItems: 'stretch' },
   summaryCard: { flex: 1, padding: Space.sm, gap: Space.xs, borderRadius: Radius.surface, borderWidth: Border.regular },
   calculation: { borderTopWidth: Border.regular, paddingTop: Space.xs, gap: Space.xxs },

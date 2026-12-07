@@ -9,7 +9,7 @@ import {
 import { router, usePathname, type Href } from 'expo-router';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import type { ComponentProps } from 'react';
 
 import { SettingsButton } from './settings-button';
@@ -18,7 +18,7 @@ import { ThemedView } from './themed-view';
 import { InteractivePressable } from './interactive-pressable';
 import { useAppTheme } from '@/contexts/app-theme';
 import { semanticPalette, universePalette, type Universe } from '@/constants/palettes';
-import { ControlSize, Radius, Space, Typography } from '@/constants/visual-tokens';
+import { ControlSize, Layout, Radius, Space, Typography } from '@/constants/visual-tokens';
 
 export default function AppTabs() {
   const pathname = usePathname();
@@ -37,8 +37,6 @@ export default function AppTabs() {
           <TabTrigger name="movimientos" href="/movimientos" asChild>
             <TabButton universe="movements" root="/movimientos" active={active === 'movements'}>Movimientos</TabButton>
           </TabTrigger>
-          <TabTrigger name="navegacion" href="/navegacion" style={{ display: 'none' }} />
-          {__DEV__ && <TabTrigger name="revision_movimientos" href="/revision_movimientos" style={{ display: 'none' }} />}
         </CustomTabList>
       </TabList>
     </Tabs>
@@ -70,7 +68,7 @@ export function TabButton({ children, isFocused, style, universe = 'home', root,
       ]}>
       <View style={styles.tabContent}>
         {!isFocused && !compact && <View style={[styles.tabDot, { backgroundColor: tone.tone }]} />}
-        <Text style={[Typography.secondary, { color: isFocused ? tone.onTone : colors.textSecondary, fontWeight: isFocused ? '700' : '500' }]}>
+        <Text style={[Typography.secondary, { color: isFocused ? tone.onTone : colors.textSecondary, fontWeight: isFocused ? '600' : '400' }]}>
           {children}
         </Text>
       </View>
@@ -86,7 +84,7 @@ export function CustomTabList(props: TabListProps) {
   const compact = useWindowDimensions().width < 600;
   const pathname = usePathname();
   return (
-    <View {...props} style={[styles.tabListContainer, compact && styles.tabListCompact]}>
+    <View {...props} role="navigation" aria-label="Secciones" style={[styles.tabListContainer, compact && styles.tabListCompact]}>
       <ThemedView type="backgroundElement" style={[styles.innerContainer, compact && styles.innerCompact]}>
         {/* Web: engranaje de Configuración a la izquierda del menú. */}
         <View style={[styles.brandText, compact && styles.mobileBrand]}><SettingsButton active={pathname.endsWith('/ajustes')} onPress={() => {
@@ -123,7 +121,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexGrow: 0,
     gap: Spacing.one,
-    maxWidth: MaxContentWidth,
+    maxWidth: Layout.contentWidth,
   },
   brandText: {
     marginRight: 'auto',

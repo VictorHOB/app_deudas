@@ -4,7 +4,7 @@ import { Keyboard, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useFinanceSession } from '@/contexts/finance-session';
-import { BottomTabInset } from '@/constants/theme';
+import { BottomTabInset, FloatingBottom } from '@/constants/theme';
 import { Layout, Radius, Space, Typography } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
 import type { IconName } from './icon';
@@ -81,7 +81,7 @@ export function ScreenFrame({ title, subtitle, back, settings = false, register,
     }} />}
     {/* Banda con el tono del universo: identifica la pestaña sin colorear botones ni importes. */}
     <View style={[styles.universeBar, { backgroundColor: universe.color.tone }]} />
-    <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={[styles.content, { paddingTop: top }, bottomRoom]}>
+    <ScrollView ref={scroll} role={native ? undefined : 'main'} style={native ? undefined : webGutter} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={[styles.content, { paddingTop: top }, bottomRoom]}>
       {!native && <View style={styles.header}>
         {!!back && <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`Volver a ${back}`}
           onPress={() => (router.canGoBack() ? router.back() : router.replace((universe.base || '/') as never))}
@@ -102,6 +102,12 @@ export function ScreenFrame({ title, subtitle, back, settings = false, register,
   </SafeAreaView>;
 }
 
+/**
+ * Web: la barra de desplazamiento reserva el mismo hueco a ambos lados, para que el contenido centrado
+ * quede alineado al píxel con la cápsula de la cabecera (que no tiene barra).
+ */
+const webGutter = { scrollbarGutter: 'stable both-edges' } as unknown as object;
+
 /** El botón flotante se oculta mientras el teclado está abierto (no tapa el campo ni el buscador). */
 function useKeyboardOpen() {
   const [open, setOpen] = useState(false);
@@ -120,24 +126,25 @@ function RegisterButton({ onPress, context, floating = false }: { onPress: () =>
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`Registrar en ${context}`} onPress={onPress}
     style={[styles.register, floating && styles.registerFloating, { backgroundColor: colors.accent }]}>
     <Icon name="add" size={floating ? 22 : 18} color={colors.onAccent} />
-    <Text style={[Typography.secondary, { color: colors.onAccent, fontWeight: '700' }]}>Registrar</Text>
+    <Text style={[Typography.secondary, { color: colors.onAccent, fontWeight: '600' }]}>Registrar</Text>
   </InteractivePressable>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   // Espacio inferior extra para que la barra de pestañas no tape la última fila.
-  content: { width: '100%', maxWidth: Layout.contentWidth, alignSelf: 'center', padding: Platform.OS === 'web' ? Space.lg : Space.md, paddingBottom: BottomTabInset + Space.huge + Space.xl, gap: Space.md },
+  // El relleno va por fuera del ancho: las tarjetas miden lo mismo que la cápsula de la cabecera web.
+  content: { width: '100%', maxWidth: Layout.contentWidth + 2 * (Platform.OS === 'web' ? Space.lg : Space.md), alignSelf: 'center', padding: Platform.OS === 'web' ? Space.lg : Space.md, paddingBottom: BottomTabInset + Space.huge + Space.xl, gap: Space.md },
   header: { gap: Space.xxs },
   // Altura fija (la del botón): el título queda en el mismo sitio con o sin «+ Registrar».
   identity: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, minHeight: 44 },
   title: { flex: 1, minWidth: 0 },
-  register: { minHeight: 40, borderRadius: Radius.capsule, paddingHorizontal: Space.md, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: Space.xxs },
+  register: { minHeight: 44, borderRadius: Radius.capsule, paddingHorizontal: Space.md, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: Space.xxs },
   // Encima de la barra de pestañas nativa (BottomTabInset) o del borde en la web estrecha.
-  registerFloating: { position: 'absolute', right: Space.md, bottom: BottomTabInset + Space.md, minHeight: 56, paddingLeft: Space.md, paddingRight: Space.lg,
+  registerFloating: { position: 'absolute', right: Space.md, bottom: FloatingBottom, minHeight: 56, paddingLeft: Space.md, paddingRight: Space.lg,
     boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.3)' },
   headerActions:{ flexDirection: 'row', alignItems: 'center', gap: Space.xs },
   universeBar: { height: 3, width: '100%' },
   nativeTitle: { flexDirection: 'row', alignItems: 'center', gap: Space.xs, maxWidth: '100%' },
-  back: { minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: Space.xxs, borderRadius: Radius.small, maxWidth: '100%' },
+  back: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: Space.xxs, borderRadius: Radius.small, maxWidth: '100%' },
 });

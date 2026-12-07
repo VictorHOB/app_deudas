@@ -1,11 +1,13 @@
 import { Host, Switch } from '@expo/ui';
-import { Children, useEffect, useId, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch as NativeSwitch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Children, createContext, use, useEffect, useId, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
+import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch as NativeSwitch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { semanticPalette } from '@/constants/palettes';
-import { BottomTabInset } from '@/constants/theme';
+import { FloatingBottom } from '@/constants/theme';
 import { Border, ControlSize, Radius, Space, Typography, surfaceBorder } from '@/constants/visual-tokens';
 import { useColorScheme } from '@/hooks/use-color-scheme';
-import { maskMoney } from '@/domain/format';
+import { setStringAsync } from 'expo-clipboard';
+import { useFinanceSession } from '@/contexts/finance-session';
+import { maskMoney, moneyCopyText } from '@/domain/format';
 import { Icon, type IconName } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 export { FinanceSelect as Select } from './finance-select';
@@ -13,11 +15,58 @@ export { FinanceSelect as Select } from './finance-select';
 export function useFinanceColors() { return semanticPalette[useColorScheme()]; }
 type Tone = 'text' | 'textSecondary' | 'accent' | 'income' | 'expense' | 'danger';
 
-export function Copy({ children, tone = 'text', variant = 'body', strike = false }: { children: ReactNode; tone?: Tone; variant?: keyof typeof Typography; strike?: boolean }) {
+const copyableVariants: (keyof typeof Typography)[] = ['amount', 'amountCompact', 'result'];
+
+/**
+ * Texto de la app. No es seleccionable (Q2, revisión móvil 07/12): en Android la pulsación larga sobre una
+ * fila empezaba a seleccionar en vez de abrirla. Los importes grandes (amount, amountCompact, result) se
+ * copian solos con una pulsación larga; nunca van dentro de una fila pulsable.
+ */
+export function Copy({ children, tone = 'text', variant = 'body', strike = false, lines }: { children: ReactNode; tone?: Tone; variant?: keyof typeof Typography; strike?: boolean; lines?: number }) {
   const colors = useFinanceColors();
-  const longAmount = ['amount', 'amountCompact', 'result'].includes(variant) && typeof children === 'string' && children.length > 18;
-  return <Text selectable style={[Typography[variant], longAmount && Typography.value, { color: colors[tone], flexShrink: 1 },
-    strike && { textDecorationLine: 'line-through' }]}>{children}</Text>;
+  const amount = copyableVariants.includes(variant) && typeof children === 'string';
+  const longAmount = amount && (children as string).length > 18;
+  const style = [Typography[variant], longAmount && Typography.value, { color: colors[tone], flexShrink: 1 }, strike && { textDecorationLine: 'line-through' as const }];
+  if (amount) return <CopyableAmount text={children as string} style={style} lines={lines} />;
+  // Los títulos de sección son encabezados: con lector de pantalla se salta de uno a otro.
+  return <Text numberOfLines={lines} accessibilityRole={variant === 'section' ? 'header' : undefined} style={style}>{children}</Text>;
+}
+
+/** Importe que se copia con una pulsación larga y lo confirma con el aviso «Copiado: $25,50». */
+function CopyableAmount({ text, style, lines }: { text: string; style: ComponentProps<typeof Text>['style']; lines?: number }) {
+  const { notify } = useFinanceSession();
+  const copy = async () => {
+    const value = moneyCopyText(text);
+    try { await setStringAsync(value); notify(`Copiado: ${value}`); }
+    catch { notify('No se pudo copiar.'); }
+  };
+  // Pressable y no Text.onLongPress: en la web, Text solo conecta onPress.
+  return <Pressable onLongPress={copy} accessibilityLabel={text} accessibilityHint="Mantén pulsado para copiar el importe"
+    accessibilityActions={[{ name: 'longpress', label: 'Copiar importe' }]} onAccessibilityAction={copy} style={{ flexShrink: 1 }}>
+    <Text numberOfLines={lines} style={style}>{text}</Text>
+  </Pressable>;
+}
+
+/**
+ * La firma de la app (auditoría unslop 06/12): el «recibo». Caja de línea punteada con renglones
+ * «concepto … importe» (el importe a la derecha, en cifras tabulares). Se usa en «Así queda» y en el detalle
+ * de un movimiento, siempre igual.
+ */
+export function Receipt({ title, children }: { title?: string; children: ReactNode }) {
+  const colors = useFinanceColors();
+  return <View style={[ui.receipt, { borderColor: surfaceBorder(colors), backgroundColor: colors.background }]}>
+    {!!title && <Copy variant="label" tone="textSecondary">{title}</Copy>}
+    {children}
+  </View>;
+}
+
+/** Renglón de un recibo: concepto a la izquierda, valor a la derecha. */
+export function ReceiptLine({ label, value, tone = 'text' }: { label: string; value: string; tone?: Tone }) {
+  const colors = useFinanceColors();
+  return <View style={ui.receiptLine}>
+    <Text style={[Typography.secondary, { color: colors.textSecondary, flexShrink: 1 }]}>{label}</Text>
+    <Text style={[Typography.figure, { color: colors[tone], flexShrink: 1, textAlign: 'right' }]}>{value}</Text>
+  </View>;
 }
 
 export function Surface({ children }: { children: ReactNode }) {
@@ -61,7 +110,7 @@ export function ActionButton({ label, onPress, variant, primary = false, selecte
 export function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   const colors = useFinanceColors();
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={label} aria-pressed={selected}
-    accessibilityState={{ selected }} onPress={onPress} hoverBackground={selected ? undefined : colors.hover}
+    accessibilityState={{ selected }} onPress={onPress} hitSlop={TouchSlop.control} hoverBackground={selected ? undefined : colors.hover}
     style={[ui.chip, { backgroundColor: selected ? colors.backgroundSelected : 'transparent', borderColor: selected ? colors.accent : surfaceBorder(colors) }]}>
     <Text style={[Typography.label, { color: selected ? colors.accent : colors.textSecondary, fontWeight: selected ? '600' : '400', textAlign: 'center' }]}>{label}</Text>
   </InteractivePressable>;
@@ -91,7 +140,7 @@ export function LinkButton({ label, onPress, accessibilityLabel, icon }: { label
   const colors = useFinanceColors();
   // Con icono ya se reconoce como acción: sin subrayado (menos aspecto de «página web antigua»).
   return <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
-    hoverBackground={colors.hover} style={ui.link}>
+    hoverBackground={colors.hover} hitSlop={TouchSlop.link} style={ui.link}>
     <View style={ui.iconLabel}>
       {!!icon && <Icon name={icon} size={16} color={colors.accent} />}
       <Text style={[Typography.label, { color: colors.accent, textDecorationLine: icon ? 'none' : 'underline', fontWeight: icon ? '600' : '400' }]}>{label}</Text>
@@ -122,8 +171,29 @@ export function Badge({ label, tone = 'textSecondary' }: { label: string; tone?:
  */
 /** Campo que no aplica con la opción elegida: se ve atenuado y no responde, pero conserva su sitio (nada salta). */
 export function Inactive({ when, children }: { when: boolean; children: ReactNode }) {
-  return <View pointerEvents={when ? 'none' : 'auto'} aria-disabled={when} accessibilityState={{ disabled: when }}
-    importantForAccessibility={when ? 'no-hide-descendants' : 'auto'} style={when ? { opacity: 0.45 } : undefined}>{children}</View>;
+  const box = useRef<ComponentRef<typeof View>>(null);
+  // Web: `pointerEvents` solo bloquea el ratón; `inert` quita también el foco y el teclado (Tab + Intro)
+  // a todo lo de dentro (revisión de accesibilidad 07/12).
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = box.current as unknown as HTMLElement | null;
+    if (node) node.inert = when;
+  }, [when]);
+  return <View ref={box} pointerEvents={when ? 'none' : 'auto'} aria-disabled={when} accessibilityState={{ disabled: when }}
+    importantForAccessibility={when ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={when}
+    style={when ? { opacity: 0.45 } : undefined}>{children}</View>;
+}
+
+/** Web: Escape cierra lo que esté abierto (ayuda, hoja). En el teléfono lo cierra Atrás (onRequestClose). */
+function useEscape(active: boolean, onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !active) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close.current(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
 }
 
 /**
@@ -147,6 +217,7 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
   const anchor = useRef<ComponentRef<typeof View>>(null);
   const [position, setPosition] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const bubbleWidth = Math.min(340, width - Space.md * 2);
+  useEscape(!!position, () => setPosition(null));
   function open() {
     anchor.current?.measureInWindow((x: number, y: number, _w: number, h: number) => {
       const left = Math.max(Space.md, Math.min(x, width - bubbleWidth - Space.md));
@@ -156,7 +227,7 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
   }
   return <View ref={anchor} collapsable={false} style={{ alignSelf: 'flex-start' }}>
     <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}. Abre una explicación`} accessibilityState={{ expanded: !!position }}
-      onPress={open} hoverBackground={colors.hover} style={ui.link}>
+      onPress={open} hoverBackground={colors.hover} hitSlop={TouchSlop.link} style={ui.link}>
       {/* La ayuda va en gris: el color de acento queda para las acciones (auditoría unslop 06/12). */}
       <View style={ui.iconLabel}><Icon name="help" size={16} color={colors.textSecondary} /><Text style={[Typography.label, { color: colors.textSecondary }]}>{label}</Text></View>
     </InteractivePressable>
@@ -165,9 +236,9 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
       {!!position && <View accessibilityRole="alert" accessibilityLiveRegion="polite"
         style={[ui.bubble, { width: bubbleWidth, ...position, backgroundColor: colors.backgroundElement, borderColor: colors.accent }]}>
         <Text style={[Typography.label, { color: colors.accent, fontWeight: '600' }]}>ⓘ {label}</Text>
-        {typeof children === 'string' ? <Text selectable style={[Typography.secondary, { color: colors.text }]}>{children}</Text> : children}
+        {typeof children === 'string' ? <Text style={[Typography.secondary, { color: colors.text }]}>{children}</Text> : children}
         <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel="Entendido" onPress={() => setPosition(null)}
-          hoverBackground={colors.hover} style={[ui.link, { alignSelf: 'flex-end' }]}>
+          hoverBackground={colors.hover} hitSlop={TouchSlop.link} style={[ui.link, { alignSelf: 'flex-end' }]}>
           <Text style={[Typography.label, { color: colors.accent, fontWeight: '600' }]}>Entendido</Text>
         </InteractivePressable>
       </View>}
@@ -179,6 +250,7 @@ export function Help({ children, label = 'Cómo funciona' }: { children: ReactNo
 export function InfoSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const colors = useFinanceColors();
   const { height } = useWindowDimensions();
+  useEscape(visible, onClose);
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
     <Pressable accessibilityLabel="Cerrar" style={[StyleSheet.absoluteFill, { backgroundColor: '#00000066' }]} onPress={onClose} />
     <View style={[ui.sheet, { maxHeight: height * 0.8, backgroundColor: colors.backgroundElement, borderColor: surfaceBorder(colors) }]}>
@@ -208,8 +280,8 @@ export function Toast({ message, onHide, actionLabel, onAction }: { message: str
     <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={[ui.toast, { backgroundColor: colors.text }]}>
       <Text style={[Typography.secondary, { color: colors.background, flexShrink: 1 }]}>✓ {message}</Text>
       {!!onAction && <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={actionLabel ?? 'Deshacer'}
-        onPress={onAction} style={ui.toastAction}>
-        <Text style={[Typography.secondary, { color: colors.background, fontWeight: '700', textDecorationLine: 'underline' }]}>{actionLabel ?? 'Deshacer'}</Text>
+        onPress={onAction} hitSlop={TouchSlop.control} style={ui.toastAction}>
+        <Text style={[Typography.secondary, { color: colors.background, fontWeight: '600', textDecorationLine: 'underline' }]}>{actionLabel ?? 'Deshacer'}</Text>
       </InteractivePressable>}
     </View>
   </View>;
@@ -226,8 +298,25 @@ export function ErrorText({ children }: { children: ReactNode }) {
  * Campo de texto. money: solo importes (máscara maskMoney: dígitos, una coma y 2 decimales).
  * Con maxLength en un campo de varias líneas se reserva una línea para el contador, que aparece al 80 %.
  */
+/**
+ * Borrador de formulario (A1, 07/12): los campos de texto avisan cuando se escribe algo, para que la pantalla
+ * pregunte antes de descartarlo al salir. Fuera de un formulario (p. ej. el buscador) no hay contexto.
+ */
+export const DraftContext = createContext<(() => void) | null>(null);
+
+/** Pregunta antes de perder lo escrito. Nativo: alerta del sistema; web: confirm del navegador. */
+export function confirmDiscard(onDiscard: () => void) {
+  const title = '¿Descartar lo escrito?';
+  const message = 'Lo que escribiste en este formulario se perderá.';
+  if (Platform.OS === 'web') { if (window.confirm(`${title}
+${message}`)) onDiscard(); return; }
+  Alert.alert(title, message, [{ text: 'Seguir editando', style: 'cancel' }, { text: 'Descartar', style: 'destructive', onPress: onDiscard }]);
+}
+
 export function Input({ label, hint, money, ...props }: ComponentProps<typeof TextInput> & { label: string; hint?: string; money?: boolean }) {
   const colors = useFinanceColors();
+  const markDraft = use(DraftContext);
+  const change = (text: string) => { markDraft?.(); props.onChangeText?.(money ? maskMoney(text) : text); };
   const id = useId();
   const [focused, setFocused] = useState(false);
   const max = props.maxLength;
@@ -235,8 +324,7 @@ export function Input({ label, hint, money, ...props }: ComponentProps<typeof Te
   const counter = !!props.multiline && !!max;
   return <View style={ui.field}>
     <Text nativeID={id} style={[Typography.secondary, { color: colors.text }]}>{label}</Text>
-    <TextInput {...props} {...(money ? { keyboardType: 'decimal-pad' as const, inputMode: 'decimal' as const,
-      onChangeText: (text: string) => props.onChangeText?.(maskMoney(text)) } : null)}
+    <TextInput {...props} {...(money ? { keyboardType: 'decimal-pad' as const, inputMode: 'decimal' as const } : null)} onChangeText={change}
       accessibilityLabel={label} accessibilityLabelledBy={id}
       placeholderTextColor={colors.textSecondary} selectionColor={colors.accent}
       onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
@@ -265,6 +353,15 @@ export function Toggle({ label, value, onChange }: { label: string; value: boole
   </Host>;
 }
 
+/**
+ * Área de toque extra (revisión 07/12): enlaces de 32 px y controles de 44 px llegan a unos 48 al tocar
+ * (guía de Android) sin cambiar lo que se ve ni mover nada.
+ */
+export const TouchSlop = {
+  link: { top: 8, bottom: 8, left: 4, right: 4 },
+  control: { top: 2, bottom: 2, left: 2, right: 2 },
+} as const;
+
 export const ui = StyleSheet.create({
   surface: { padding: Space.md, gap: Space.sm, borderRadius: Radius.surface, borderWidth: Border.regular, minWidth: 0 },
   field: { gap: Space.xxs, minWidth: 0 },
@@ -273,8 +370,8 @@ export const ui = StyleSheet.create({
   button: { minHeight: ControlSize.touch, borderWidth: Border.regular, borderRadius: Radius.control, justifyContent: 'center', alignItems: 'center', paddingVertical: Space.xs, paddingHorizontal: Space.md },
   // Con icono: menos relleno lateral (cabe «Gasto compartido» en media fila) y misma altura que su vecino de fila.
   buttonIcon: { flexGrow: 1, paddingHorizontal: Space.xxs },
-  buttonCompact: { minHeight: 40, paddingHorizontal: Space.sm, alignSelf: 'flex-start' },
-  chip: { minHeight: 40, borderWidth: Border.regular, borderRadius: Radius.capsule, justifyContent: 'center', alignItems: 'center', paddingHorizontal: Space.sm },
+  buttonCompact: { minHeight: 44, paddingHorizontal: Space.sm, alignSelf: 'flex-start' },
+  chip: { minHeight: 44, borderWidth: Border.regular, borderRadius: Radius.capsule, justifyContent: 'center', alignItems: 'center', paddingHorizontal: Space.sm },
   cell: { flex: 1, minWidth: 0 },
   // Las celdas de una fila tienen la misma altura aunque un texto ocupe dos líneas.
   cellFill: { alignItems: 'stretch', justifyContent: 'center' },
@@ -285,9 +382,9 @@ export const ui = StyleSheet.create({
   bubble: { position: 'absolute', borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs,
     boxShadow: '0px 4px 16px rgba(0, 0, 0, 0.25)' },
   // Por encima del botón flotante de registrar (56 + márgenes) y de la barra de pestañas nativa.
-  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: BottomTabInset + Space.md + 56 + Space.sm, alignItems: 'center', paddingHorizontal: Space.md },
+  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: FloatingBottom + 56 + Space.sm, alignItems: 'center', paddingHorizontal: Space.md },
   toast: { borderRadius: Radius.control, paddingVertical: Space.xs, paddingHorizontal: Space.md, maxWidth: 520, flexDirection: 'row', alignItems: 'center', gap: Space.md },
-  toastAction: { minHeight: 40, justifyContent: 'center', paddingHorizontal: Space.xs, borderRadius: Radius.small },
+  toastAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Space.xs, borderRadius: Radius.small },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: Radius.surface, borderTopRightRadius: Radius.surface,
     borderWidth: Border.regular, padding: Space.md, gap: Space.sm, maxWidth: 640, marginHorizontal: 'auto' },
   fab: { position: 'absolute', right: Space.md, bottom: Space.md, minHeight: 56, borderRadius: Radius.capsule, paddingHorizontal: Space.lg,
@@ -298,4 +395,6 @@ export const ui = StyleSheet.create({
   column: { gap: Space.md, minWidth: 0 },
   grow: { flex: 1, minWidth: 0 },
   separator: { borderTopWidth: Border.regular, paddingTop: Space.sm, gap: Space.xs },
+  receipt: { borderWidth: Border.regular, borderStyle: 'dashed', borderRadius: Radius.small, padding: Space.sm, gap: Space.xs },
+  receiptLine: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: Space.sm },
 });

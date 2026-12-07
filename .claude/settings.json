@@ -1,5 +1,25 @@
 {
   "enabledPlugins": {
     "expo@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(eas build*)",
+      "Bash(eas submit*)",
+      "Bash(eas update*)",
+      "Bash(eas workflow:run*)",
+      "Bash(*eas-cli* build*)",
+      "Bash(*eas-cli* submit*)",
+      "Bash(*eas-cli* update*)",
+      "Bash(*eas-cli* workflow:run*)",
+      "PowerShell(eas build*)",
+      "PowerShell(eas submit*)",
+      "PowerShell(eas update*)",
+      "PowerShell(eas workflow:run*)",
+      "PowerShell(*eas-cli* build*)",
+      "PowerShell(*eas-cli* submit*)",
+      "PowerShell(*eas-cli* update*)",
+      "PowerShell(*eas-cli* workflow:run*)"
+    ]
   }
 }

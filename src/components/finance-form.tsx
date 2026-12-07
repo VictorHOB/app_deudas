@@ -5,7 +5,7 @@ import { allocateInOrder, debtTotals, financeTotals, isAdjustment, MAIN_SOURCE_I
 import { formatMoney, today } from '@/domain/format';
 import { FieldLimits } from '@/domain/limits';
 import { Border, Radius, Space, surfaceBorder } from '@/constants/visual-tokens';
-import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Inactive, Input, LinkButton, Select, StableNote, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
+import { ActionButton, ButtonGrid, Chip, Copy, ErrorText, Help, Inactive, Input, LinkButton, Receipt, ReceiptLine, Select, StableNote, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
 import { DateField } from './date-field';
 import { BalanceForm, SharedExpenseForm, SourcePicker, TransferForm } from './finance-forms-extra';
 import type { IconName } from './icon';
@@ -350,14 +350,16 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
       </>}
 
       {/* Siempre visible: aparece desde el principio y no empuja los botones al escribir el importe. */}
-      <View style={[styles.preview, { borderColor: surfaceBorder(colors), backgroundColor: colors.background }]}>
-        <Copy variant="label" tone="textSecondary">Así queda</Copy>
-        <Copy tone={cash > 0 ? 'income' : cash < 0 ? 'expense' : 'textSecondary'}>Mi dinero: {cash === 0 ? 'sin cambio' : `${cash > 0 ? '+' : '−'}${formatMoney(Math.abs(cash))}`} → {formatMoney(financeTotals(state).current + cash)}</Copy>
-        {isRecord && type === 'debt' && <Copy tone="textSecondary">{paid ? (moneyOut ? 'Queda saldada: salió y volvió.' : 'La deuda queda saldada.') : `Queda pendiente: ${formatMoney(cents)}.`}</Copy>}
-        {state.sources.length > 1 && (type === 'money' || type === 'payment' || type === 'debt' || target.kind === 'settle') && <Copy tone="textSecondary">{sourceName}: {cash === 0 ? 'sin cambio' : `${formatMoney(sourceBalance(state, source))} → ${formatMoney(sourceBalance(state, source) + cash)}`}</Copy>}
-        {after !== null && <Copy tone={after < 0 ? 'danger' : 'text'}>{after < 0 ? `Supera lo que falta (${formatMoney(totals?.pending ?? 0)}). No se puede guardar.` : `Falta en la deuda: ${formatMoney(after)}${after === 0 ? ' · Saldada' : ''}`}</Copy>}
-        {isRecord && type === 'payment' && cents > owed && owed > 0 && <Copy tone="danger">Supera todo lo adeudado ({formatMoney(owed)}). No se puede guardar.</Copy>}
-      </View>
+      <Receipt title="Así queda">
+        <ReceiptLine label="Mi dinero" tone={cash > 0 ? 'income' : cash < 0 ? 'expense' : 'textSecondary'}
+          value={`${cash === 0 ? 'sin cambio · ' : `${cash > 0 ? '+' : '−'}${formatMoney(Math.abs(cash))} → `}${formatMoney(financeTotals(state).current + cash)}`} />
+        {isRecord && type === 'debt' && <ReceiptLine label="La deuda" tone="textSecondary" value={paid ? (moneyOut ? 'Saldada · salió y volvió' : 'Saldada') : `Pendiente ${formatMoney(cents)}`} />}
+        {state.sources.length > 1 && (type === 'money' || type === 'payment' || type === 'debt' || target.kind === 'settle') && <ReceiptLine label={sourceName} tone="textSecondary"
+          value={cash === 0 ? 'sin cambio' : `${formatMoney(sourceBalance(state, source))} → ${formatMoney(sourceBalance(state, source) + cash)}`} />}
+        {after !== null && (after < 0 ? <Copy variant="secondary" tone="danger">Supera lo que falta ({formatMoney(totals?.pending ?? 0)}). No se puede guardar.</Copy>
+          : <ReceiptLine label="Falta en la deuda" value={`${formatMoney(after)}${after === 0 ? ' · Saldada' : ''}`} />)}
+        {isRecord && type === 'payment' && cents > owed && owed > 0 && <Copy variant="secondary" tone="danger">Supera todo lo adeudado ({formatMoney(owed)}). No se puede guardar.</Copy>}
+      </Receipt>
       {isRecord && scopeLink}
     </>}
     {!!error && <ErrorText>{error}</ErrorText>}
@@ -370,6 +372,5 @@ export function FinanceForm({ target, onCancel, onSaved, onTitle }: { target: Fo
 
 const styles = {
   context: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.hair },
-  preview: { borderWidth: Border.regular, borderRadius: Radius.control, padding: Space.sm, gap: Space.xs },
   section: { borderTopWidth: Border.regular, paddingTop: Space.sm, gap: Space.xs },
 } as const;

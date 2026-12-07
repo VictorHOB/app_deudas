@@ -19,9 +19,11 @@ export type ReviewColors = {
 
 export const semanticPalette: { name: string; light: ReviewColors; dark: ReviewColors } = {
     name: 'Semántica',
+    // Claro (auditoría unslop 06/12): neutros con tinte cálido de papel; el texto sigue en «tinta azul».
+    // Contraste medido: texto 12,9 · secundario 6,4 · ingreso 4,9 · borde 3,3 (sobre el fondo).
     light: {
-      background: '#F5F7FA', backgroundElement: '#FFFFFF', backgroundSelected: '#EAF0FF',
-      text: '#172B45', textSecondary: '#52657C', accent: '#1D4ED8', border: '#75859B',
+      background: '#F6F3EC', backgroundElement: '#FFFDF8', backgroundSelected: '#EAF0FF',
+      text: '#172B45', textSecondary: '#5E584E', accent: '#1D4ED8', border: '#8C8478',
       income: '#0F766E', expense: '#9A3412',
       onAccent: '#FFFFFF', danger: '#B91C1C', dangerSurface: '#FEE2E2', hover: '#172B4512',
     },

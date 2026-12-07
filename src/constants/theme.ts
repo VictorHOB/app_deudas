@@ -52,4 +52,10 @@ export const Spacing = {
 } as const;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
+/**
+ * Distancia del botón flotante «Registrar» al borde inferior. En el teléfono (07/12, a pedido del autor):
+ * la mitad del hueco anterior (BottomTabInset + 16), más cerca de la barra de pestañas. En la web estrecha
+ * no hay barra abajo y se queda en 16.
+ */
+export const FloatingBottom = Platform.OS === 'web' ? Space.md : Math.round((BottomTabInset + Space.md) / 2);
 export const MaxContentWidth = 800;

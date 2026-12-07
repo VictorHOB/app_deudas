@@ -66,7 +66,7 @@ export function Avatar({ id, name, size = 36 }: { id: string; name: string; size
   const initial = name.trim().charAt(0).toLocaleUpperCase() || '?';
   return <View accessible={false} importantForAccessibility="no-hide-descendants"
     style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: avatarTones[hash % avatarTones.length] }}>
-    <Text style={{ fontSize: Math.round(size * 0.45), lineHeight: Math.round(size * 0.6), fontWeight: '700', color: '#141A2A' }}>{initial}</Text>
+    <Text style={{ fontSize: Math.round(size * 0.45), lineHeight: Math.round(size * 0.6), fontWeight: '600', color: '#141A2A' }}>{initial}</Text>
   </View>;
 }
 

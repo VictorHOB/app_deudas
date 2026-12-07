@@ -16,7 +16,7 @@ export default function AppTabs() {
       backgroundColor={colors.backgroundElement}
       indicatorColor={colors.accent}
       tintColor={colors.onAccent}
-      labelStyle={{ default: { color: colors.textSecondary }, selected: { color: colors.text, fontWeight: '700' } }}>
+      labelStyle={{ default: { color: colors.textSecondary }, selected: { color: colors.text, fontWeight: '600' } }}>
       <NativeTabs.Trigger name="(home)">
         <NativeTabs.Trigger.Label>Inicio</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
@@ -29,11 +29,6 @@ export default function AppTabs() {
         <NativeTabs.Trigger.Label>Movimientos</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="list.bullet" md="receipt_long" />
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="navegacion" hidden />
-      <NativeTabs.Trigger name="explore" hidden />
-      <NativeTabs.Trigger name="revision_paletas" hidden />
-      <NativeTabs.Trigger name="revision_layouts" hidden />
-      <NativeTabs.Trigger name="revision_movimientos" hidden />
     </NativeTabs>
   );
 }

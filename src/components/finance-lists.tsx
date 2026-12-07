@@ -74,6 +74,15 @@ export function MovementAmount({ op, cash, total, variant = 'value' }: { op: Ope
   return <Copy variant={variant} tone="textSecondary">{formatMoney(amount)}</Copy>;
 }
 
+/** El importe de MovementAmount dicho en texto: «entró $25,00», «salió $10,00» o «$5,00, sin mover dinero» (para el lector de pantalla). */
+export function movementAmountText(op: Operation, cash?: number, total?: number) {
+  const value = cash ?? op.cash;
+  const amount = total ?? (cash !== undefined ? Math.abs(cash) : op.amount);
+  if (op.voided) return formatMoney(amount);
+  if (value !== 0) return `${value > 0 ? 'entró' : 'salió'} ${formatMoney(Math.abs(value))}`;
+  return `${formatMoney(amount)}, sin mover dinero`;
+}
+
 /**
  * Lista de movimientos. Oculta los anulados salvo que se pidan.
  * Con `collapse`, un cobro/pago repartido se muestra como una sola fila.
@@ -105,9 +114,13 @@ export function OperationList({ operations, showVoided = false, collapse = true,
     const cash = grouped ? parts.reduce((sum, item) => sum + item.cash, 0) : undefined;
     const total = grouped && cash === 0 ? group.kind === 'transfer' ? parts[0].amount : group.kind === 'shared' ? sharedSummary(state, parts).headline
       : parts.filter(item => group.kind === 'payment' || state.debts.find(debt => debt.id === item.debtId)?.direction === 'receivable').reduce((sum, item) => sum + item.amount, 0) : undefined;
-    return <ListRow key={op.id} label={`Ver movimiento: ${op.title}`} onPress={() => universe.openOperation(op.id, from)}>
+    const detail = group.kind === 'transfer' ? `${transferRoute(state, parts)} · Transferencia`
+      : `${hidePerson ? '' : `${grouped && group.kind === 'shared' ? 'Varias personas' : personNameOf(state, op)} · `}${group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? 'Cruce de cuentas' : kindLabelOf(state, op)}${grouped ? groupLabel(group.kind, parts.length) : ''}`;
+    // TalkBack/VoiceOver leen la fila entera: título, importe, detalle y fecha (A3, revisión móvil 07/12).
+    const spoken = `${op.title}, ${movementAmountText(op, cash, total)}. ${detail}, ${formatDay(op.effectiveDate)}${op.voided ? '. Anulado' : ''}${op.revisions?.length ? '. Editado' : ''}`;
+    return <ListRow key={op.id} label={spoken} onPress={() => universe.openOperation(op.id, from)}>
       <View style={[ui.row, { flexWrap: 'nowrap' }]}><View style={ui.grow}><Copy variant="cardTitle">{op.title}</Copy></View><MovementAmount op={op} cash={cash} total={total} /></View>
-      <Copy variant="label" tone="textSecondary">{group.kind === 'transfer' ? `${transferRoute(state, parts)} · Transferencia` : <>{hidePerson ? '' : `${grouped && group.kind === 'shared' ? 'Varias personas' : personNameOf(state, op)} · `}{group.kind === 'shared' ? 'Gasto compartido' : group.kind === 'offset' ? 'Cruce de cuentas' : kindLabelOf(state, op)}{grouped ? groupLabel(group.kind, parts.length) : ''}</>} · {formatDay(op.effectiveDate)}</Copy>
+      <Copy variant="label" tone="textSecondary">{detail} · {formatDay(op.effectiveDate)}</Copy>
       {(op.voided || op.revisions?.length) && <View style={ui.row}>
         {!!op.voided && <Badge label="Anulado" tone="danger" />}
         {!!op.revisions?.length && <Badge label="Editado" />}
@@ -124,7 +137,10 @@ export function DebtList({ debts, hidePerson = false }: { debts: Debt[]; hidePer
   if (!visible.length) return <Copy tone="textSecondary">No hay nada pendiente.</Copy>;
   return <>{visible.map(item => {
     const totals = debtTotals(state, item.id);
-    return <ListRow key={item.id} label={`Abrir deuda: ${item.title}`} onPress={() => universe.openDebt(item.id, from)}>
+    const who = hidePerson ? '' : `${state.people.find(p => p.id === item.personId)?.name ?? 'Sin persona'}, `;
+    const spoken = totals.pending === 0 ? `${item.title}: ${who}saldada`
+      : `${item.title}: ${who}${item.direction === 'receivable' ? 'me debe' : 'le debo'} ${formatMoney(totals.pending)}${item.dueDate ? `. Vence ${formatDay(item.dueDate)}` : ''}${item.mandatory ? '. Obligatorio' : ''}`;
+    return <ListRow key={item.id} label={spoken} onPress={() => universe.openDebt(item.id, from)}>
       <View style={[ui.row, { flexWrap: 'nowrap' }]}>
         <View style={ui.grow}><Copy variant="cardTitle">{item.title}</Copy></View>
         <Copy variant="value" tone={totals.pending === 0 ? 'textSecondary' : item.direction === 'receivable' ? 'income' : 'expense'}>{formatMoney(totals.pending)}</Copy>
