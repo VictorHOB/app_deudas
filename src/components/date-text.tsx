@@ -9,7 +9,7 @@ import { useFinanceColors } from './finance-ui';
  * Campo de fecha escrito a mano: DD/MM/AAAA, solo números (las barras se ponen solas).
  * Mientras la fecha está incompleta o no existe, el valor que sale es '' y se muestra un aviso.
  */
-export function DayTextInput({ label, value, onChange, optional }: { label: string; value: string; onChange: (value: string) => void; optional: boolean }) {
+export function DayTextInput({ label, value, onChange, optional, onFocus }: { label: string; value: string; onChange: (value: string) => void; optional: boolean; onFocus?: () => void }) {
   const colors = useFinanceColors();
   const [text, setText] = useState(value ? formatDay(value) : '');
   // Si el valor cambia desde fuera (Hoy, Ayer, calendario, Sin fecha), el texto lo sigue.
@@ -19,7 +19,7 @@ export function DayTextInput({ label, value, onChange, optional }: { label: stri
   const complete = text.length === 10;
   const invalid = text !== '' && !parseDay(text);
   return <>
-    <TextInput value={text} keyboardType="number-pad" inputMode="numeric" maxLength={10}
+    <TextInput value={text} keyboardType="number-pad" inputMode="numeric" maxLength={10} onFocus={onFocus}
       onChangeText={raw => { const next = maskDay(raw); setText(next); onChange(parseDay(next)); }}
       placeholder={optional ? 'Sin fecha · DD/MM/AAAA' : 'DD/MM/AAAA'} accessibilityLabel={`${label} (DD/MM/AAAA)`}
       placeholderTextColor={colors.textSecondary} selectionColor={colors.accent}

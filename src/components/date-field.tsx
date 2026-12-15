@@ -5,7 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Border, ControlSize, Radius, Space, Typography } from '@/constants/visual-tokens';
 import { today } from '@/domain/format';
 import { DayTextInput } from './date-text';
-import { Chip, useFinanceColors } from './finance-ui';
+import { Chip, useFinanceColors, useRevealOnFocus } from './finance-ui';
 import { Icon } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 
@@ -22,10 +22,11 @@ const yesterday = () => { const date = new Date(); date.setDate(date.getDate() -
 export function DateField({ label, value, onChange, optional = false }: { label: string; value: string; onChange: (value: string) => void; optional?: boolean }) {
   const colors = useFinanceColors();
   const [open, setOpen] = useState(false);
-  return <View style={styles.field}>
+  const field = useRevealOnFocus();
+  return <View ref={field.ref} style={styles.field}>
     <Text style={[Typography.secondary, { color: colors.text }]}>{label}</Text>
     <View style={styles.row}>
-      <DayTextInput label={label} value={value} onChange={onChange} optional={optional} />
+      <DayTextInput label={label} value={value} onChange={onChange} optional={optional} onFocus={field.reveal} />
       <InteractivePressable colors={colors} accessibilityRole="button" accessibilityLabel={`${label}: abrir calendario`} onPress={() => setOpen(true)}
         hoverBackground={colors.hover} style={[styles.calendar, { borderColor: colors.border }]}>
         <Icon name="calendar" size={20} color={colors.accent} />

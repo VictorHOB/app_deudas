@@ -28,6 +28,7 @@ Versión actual: **2.4** (en `app.json`: 2.4.0; incluye lo que se llamó 2.3c): 
 - `v1-entrega-2026-11-25.md`: persistencia SQLite y anulación.
 - `cabeceras-movimientos-y-ciclo-de-vida.md`: modelo deuda/movimiento, anular/eliminar/corregir.
 - `revision-nielsen-interactividad-2026-11-25.md`, `revision-2-simplificacion-2026-11-26.md`.
+- `logo-estudio-2026-12-15.md` + `logo-2026-12-15/`: estudio del logo. `logo-final/`: SVG maestros y `generar-iconos.py` (`python generar-iconos.py <ruta de assets/images>`), que crea todos los iconos; no retocar los PNG a mano. El fondo y el ancho de la pantalla de carga están en `app.json` y deben coincidir con `animated-icon.tsx`.
 - `sqlite-paso-a-paso.md`, `decision-tecnica-y-plan-v1.md`.
 
 ## Arquitectura
@@ -93,6 +94,7 @@ Los prototipos (`revision_*.tsx`, `navegacion.tsx`, `explore.tsx`, `people-repos
   - **Botón flotante:** `FloatingBottom` (`constants/theme.ts`) da su distancia al borde; el aviso (Toast) lo sigue.
 - **Formularios con datos escritos** (A1, 07/12): `RecordScreen` usa `usePreventRemove`; los `Input` avisan con `DraftContext` y al salir se pregunta con `confirmDiscard`. Tras guardar o eliminar se llama a `allowLeave()`. Al cambiar de pestaña (POP_TO_TOP) no se pregunta.
 - **Texto no seleccionable** (Q2, 07/12): `Copy` y `ReceiptLine` no usan `selectable`. Los importes grandes (`amount`, `amountCompact`, `result`) se copian con pulsación larga (`CopyableAmount`, `expo-clipboard`) y avisan «Copiado: …». Se copia solo el número (`1250,50`: sin signo, «$» ni punto de miles), en `moneyCopyText`. No poner esas variantes dentro de una fila pulsable.
+- **Campo enfocado arriba** (14/12): en el teléfono, al enfocar un `Input` o una fecha, `ScreenFrame` desplaza la pantalla hasta que el título del campo quede a `RevealMargin` (16 px) del borde superior, donde el teclado no tapa (`RevealField` / `useRevealOnFocus` en `finance-ui.tsx`; se mide con `measureLayout` dentro del contenido). `automaticallyAdjustKeyboardInsets` solo actúa en iOS. Un campo nuevo con su propio `TextInput` debe usar `useRevealOnFocus` (ref en el contenedor con el título).
 - **Filas para el lector** (A3, 07/12): la etiqueta de `ListRow` dice la fila entera, con su importe («Ana, me debe $25,50»), no «Ver persona: Ana».
 - **Estabilidad visual**: al escribir o tocar una opción, lo de abajo no debe moverse. Notas que cambian con Sí/No → `StableNote` (reserva el alto del texto más largo); estados y sugerencias con altura fija; la vista previa «Así queda» se ve desde el inicio.
 - **Nueva deuda** (2.3): dos preguntas independientes. «¿Salió de / Entró a mi dinero?» (Sí, presté · No, ya me debía) → origin money/previous; «¿Ya me pagó? / ¿Ya le pagué?» (Todavía no · Sí) → closure `cash` (el pago siempre con dinero) con fecha propia `closedOn`. Sí + ya pagada = par neto 0 (`creationPair`, «Devuelto al registrar»), no cuenta en Entró/Salió. `closure: historical` solo para datos anteriores. Una deuda ya pagada no lleva obligatorio ni vencimiento y su importe se cambia con «Editar deuda» (no «Corregir»).

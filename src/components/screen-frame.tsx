@@ -8,7 +8,7 @@ import { BottomTabInset, FloatingBottom } from '@/constants/theme';
 import { Layout, Radius, Space, Typography } from '@/constants/visual-tokens';
 import { useUniverse } from '@/hooks/use-universe';
 import type { IconName } from './icon';
-import { Copy, ErrorText, Surface, useFinanceColors } from './finance-ui';
+import { Copy, ErrorText, RevealField, Surface, useFinanceColors, type FieldNode } from './finance-ui';
 import { Icon } from './icon';
 import { InteractivePressable } from './interactive-pressable';
 import { SettingsButton } from './settings-button';
@@ -56,12 +56,24 @@ export function ScreenFrame({ title, subtitle, back, settings = false, register,
   const scroll = useRef<ScrollViewInstance>(null);
   const root = !back;
   useFocusEffect(useCallback(() => { if (root) scroll.current?.scrollTo({ y: 0, animated: false }); }, [root]));
+  // Teléfono (14/12): al enfocar un campo, se sube hasta que su título quede justo bajo la cabecera, donde el
+  // teclado nunca tapa. Funciona igual si Android encoge la ventana o si el teclado se pone encima.
+  const reveal = useCallback((field: FieldNode | null) => {
+    // Solo en el teléfono: en la web no hay teclado que tape y el navegador ya acerca el campo.
+    if (!native || !field) return;
+    // Un instante después del foco, cuando el teclado ya empezó a abrirse. La posición se mide dentro del
+    // contenido desplazable (no depende de dónde esté ahora el desplazamiento).
+    setTimeout(() => {
+      const content = scroll.current?.getInnerViewRef();
+      if (content) field.measureLayout(content, (_x, y) => scroll.current?.scrollTo({ y: Math.max(0, y - RevealMargin), animated: true }));
+    }, 80);
+  }, []);
 
   const body = loading || loadError ? <Surface>
     <Copy variant="section">{loading ? 'Cargando tus datos…' : 'No se pudieron cargar los datos'}</Copy>
     {!!loadError && <ErrorText>{loadError}</ErrorText>}
     {!!loadError && <Copy>Tus datos no se borraron. Cierra y vuelve a abrir la aplicación para intentarlo de nuevo.</Copy>}
-  </Surface> : <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>;
+  </Surface> : <ScreenTitle.Provider value={title}><RevealField value={reveal}>{children}</RevealField></ScreenTitle.Provider>;
 
   return <SafeAreaView edges={native ? ['left', 'right'] : ['top', 'left', 'right']} style={[styles.screen, { backgroundColor: colors.background }]}>
     {native && <Stack.Screen options={{
@@ -106,6 +118,9 @@ export function ScreenFrame({ title, subtitle, back, settings = false, register,
  * Web: la barra de desplazamiento reserva el mismo hueco a ambos lados, para que el contenido centrado
  * quede alineado al píxel con la cápsula de la cabecera (que no tiene barra).
  */
+/** Distancia entre el borde superior de la zona visible y el título del campo enfocado. */
+const RevealMargin = Space.md;
+
 const webGutter = { scrollbarGutter: 'stable both-edges' } as unknown as object;
 
 /** El botón flotante se oculta mientras el teclado está abierto (no tapa el campo ni el buscador). */

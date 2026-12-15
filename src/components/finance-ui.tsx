@@ -313,8 +313,23 @@ ${message}`)) onDiscard(); return; }
   Alert.alert(title, message, [{ text: 'Seguir editando', style: 'cancel' }, { text: 'Descartar', style: 'destructive', onPress: onDiscard }]);
 }
 
+/**
+ * Al enfocar un campo en el teléfono, ScreenFrame lo sube arriba de la pantalla con su título a la vista
+ * (14/12): el teclado nunca tapa esa zona. En Android `automaticallyAdjustKeyboardInsets` no hace nada.
+ */
+export type FieldNode = ComponentRef<typeof View>;
+export const RevealField = createContext<((field: FieldNode | null) => void) | null>(null);
+
+/** ref para el contenedor del campo (título incluido) y la función que se llama al enfocarlo. */
+export function useRevealOnFocus() {
+  const reveal = use(RevealField);
+  const ref = useRef<FieldNode>(null);
+  return { ref, reveal: () => reveal?.(ref.current) };
+}
+
 export function Input({ label, hint, money, ...props }: ComponentProps<typeof TextInput> & { label: string; hint?: string; money?: boolean }) {
   const colors = useFinanceColors();
+  const field = useRevealOnFocus();
   const markDraft = use(DraftContext);
   const change = (text: string) => { markDraft?.(); props.onChangeText?.(money ? maskMoney(text) : text); };
   const id = useId();
@@ -322,12 +337,12 @@ export function Input({ label, hint, money, ...props }: ComponentProps<typeof Te
   const max = props.maxLength;
   const length = props.value?.length ?? 0;
   const counter = !!props.multiline && !!max;
-  return <View style={ui.field}>
+  return <View ref={field.ref} style={ui.field}>
     <Text nativeID={id} style={[Typography.secondary, { color: colors.text }]}>{label}</Text>
     <TextInput {...props} {...(money ? { keyboardType: 'decimal-pad' as const, inputMode: 'decimal' as const } : null)} onChangeText={change}
       accessibilityLabel={label} accessibilityLabelledBy={id}
       placeholderTextColor={colors.textSecondary} selectionColor={colors.accent}
-      onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
+      onFocus={(event) => { setFocused(true); field.reveal(); props.onFocus?.(event); }}
       onBlur={(event) => { setFocused(false); props.onBlur?.(event); }}
       style={[ui.input, props.multiline && ui.multiline, {
         color: colors.text, borderColor: focused ? colors.accent : colors.border, borderWidth: focused ? Border.selected : Border.regular,
