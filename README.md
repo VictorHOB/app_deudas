@@ -1,56 +1,98 @@
-# Welcome to your Expo app 👋
+<div align="center">
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+<img src="assets/images/icon.png" alt="Give &amp; Take logo" width="96" />
 
-## Get started
+# Give & Take
 
-1. Install dependencies
+**Offline-first personal debt and money tracker for Android and the web.**
+Who owes you, who you owe, and how much money you really have.
 
-   ```bash
-   npm install
-   ```
+React Native · Expo SDK 58 · TypeScript · SQLite
 
-2. Start the app
+[Features](#features) · [Engineering decisions](#engineering-decisions) · [Run it](#run-it) · [En español](#en-español)
 
-   ```bash
-   npx expo start
-   ```
+</div>
 
-In the output, you'll find options to open the app in a
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Home: money today, what others owe me and what I owe" width="23%" />
+  <img src="docs/screenshots/person.png" alt="A person's page with their balance, actions and open debts" width="23%" />
+  <img src="docs/screenshots/split-payment.png" alt="One payment split across two debts" width="23%" />
+  <img src="docs/screenshots/home-dark.png" alt="Home in dark mode" width="23%" />
+</p>
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+<p align="center"><sub>Web build at phone width, with sample data. On Android the tabs are native. The interface is in Spanish (Ecuador, USD).</sub></p>
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+## Why
 
-## Get a fresh project
+Most expense apps treat a loan to a friend as just another expense. Give & Take keeps two questions apart: *how much money do I have?* and *what is still pending between people?* You can lend cash, record a favour paid in kind, or split a dinner, and both answers stay right.
 
-When you're ready, run:
+There is no account and no server. Data stays on the device.
 
-```bash
-npm run reset-project
+## Features
+
+- **Debts with people**: what they owe me and what I owe, with optional due dates.
+- **Split payments**: one payment can cover several debts. The app suggests an allocation, and you can change the order.
+- **Shared expenses**: split a total between several people, whoever paid.
+- **Offsetting**: cancel what we owe each other without moving money.
+- **My money, by source**: bank, wallet or savings, with transfers between them and balance updates.
+- **Safe corrections**: entries are voided or edited with a before/after trail, and the last action can be undone.
+- **Backups**: export and import everything as a JSON file.
+- **Light and dark themes**, following the system or set by hand.
+
+## Engineering decisions
+
+| Decision | Why |
+|---|---|
+| **Pure TypeScript domain engine** (`src/domain`) with no React or SQLite | The rules run and are tested in plain Node, with no emulator or test framework |
+| **Amounts stored as integer cents** | No floating-point rounding errors |
+| **Idempotent actions**: every command has an ID | A double tap or a retry is never applied twice |
+| **Planned writes**: `planTransition` compares two states and produces the SQL | An unexpected change is rejected before it reaches the database |
+| **One transaction per save** | A save completes in full or not at all |
+| **Append-only migrations**, tracked with `PRAGMA user_version` | Installing a new version over the old one keeps the data |
+| **Backups validated in full before import** | A damaged file never replaces good data |
+| **Accessibility reviewed against WCAG 2.2 AA** | Contrast measured in both themes, with keyboard and screen reader labels covered on the web. A TalkBack pass on Android is still pending |
+
+## Architecture
+
+```
+src/
+  domain/      Pure rules: engine, money and date formatting, projections, sorting
+  data/        SQLite migrations, write planner, repository, backup format
+  contexts/    Session state and save queue, theme, last-backup reminder
+  components/  Screens, forms and the UI system
+  hooks/       Navigation helpers
+  app/         Routes (expo-router)
+tests/         Domain, write-planner and backup tests
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+An action flows one way: **apply** (domain) → **plan** (SQL writes) → **persist** (one transaction) → **update the screen**.
 
-### Other setup steps
+## Run it
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Requires a Node.js version supported by Expo SDK 58.
 
-## Learn more
+```bash
+npm install
+npx expo start        # then press "w" for web or "a" for Android
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+Checks:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npm run typecheck
+npm run test:domain
+```
 
-## Join the community
+On the web, SQLite needs cross-origin isolation headers. `metro.config.js` sets them for local development, and a hosted build has to send them too.
 
-Join our community of developers creating universal apps.
+## Built with AI assistance
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+I build this app with [Claude Code](https://claude.com/claude-code) under explicit written rules, which are public in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md). I decide what gets built and make every commit. The agent proposes and edits, must pass the type check and domain tests, must say what it did not verify, and is blocked from launching builds or releases ([`.claude/settings.json`](.claude/settings.json)).
+
+## En español
+
+**Give & Take** es una app personal para llevar deudas con personas cercanas (lo que me deben y lo que debo) y un poco de finanzas personales. Funciona sin conexión, sin cuenta y sin servidor: los datos se quedan en el dispositivo. Permite repartir un pago entre varias deudas, dividir un gasto, cruzar cuentas, separar el dinero por fuentes y guardar copias de seguridad. La interfaz está en español.
+
+## License
+
+[MIT](LICENSE)

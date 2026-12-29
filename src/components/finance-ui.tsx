@@ -117,6 +117,27 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
 }
 
 /**
+ * Interruptor pequeño para la cabecera de una lista: muestra u oculta parte de ella (p. ej. «Saldadas»).
+ * El icono cambia con el estado, así no depende solo del color. Es un interruptor (encendido/apagado), no un filtro exclusivo como Chip.
+ * Web: botón con aria-pressed, porque react-native-web solo atiende la barra espaciadora en role="button".
+ */
+export function ToggleChip({ label, accessibilityLabel, value, onChange, iconOn, iconOff }: {
+  label: string; accessibilityLabel: string; value: boolean; onChange: (value: boolean) => void; iconOn: IconName; iconOff: IconName;
+}) {
+  const colors = useFinanceColors();
+  const color = value ? colors.accent : colors.textSecondary;
+  return <InteractivePressable colors={colors} accessibilityRole={Platform.OS === 'web' ? 'button' : 'switch'} accessibilityLabel={accessibilityLabel} {...(Platform.OS === 'web' ? { 'aria-pressed': value } : null)}
+    accessibilityState={{ checked: value }} onPress={() => onChange(!value)} hitSlop={TouchSlop.control} hoverBackground={value ? undefined : colors.hover}
+    style={[ui.chip, { backgroundColor: value ? colors.backgroundSelected : 'transparent', borderColor: value ? colors.accent : surfaceBorder(colors) }]}>
+    <View style={ui.iconLabel}>
+      <Icon name={value ? iconOn : iconOff} size={18} color={color} />
+      {/* El peso no cambia al encender: el ancho queda fijo y nada se mueve. */}
+      <Text style={[Typography.label, { color, fontWeight: '600' }]}>{label}</Text>
+    </View>
+  </InteractivePressable>;
+}
+
+/**
  * Rejilla de botones: reparte el ancho en columnas iguales. Por defecto 2 columnas en teléfono y
  * hasta 4 en pantallas anchas; las filas incompletas conservan el mismo ancho de celda.
  */

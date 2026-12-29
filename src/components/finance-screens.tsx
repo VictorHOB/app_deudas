@@ -18,7 +18,7 @@ import { backupAgo, BackupReminderDays, daysSince, markBackupDone, useLastBackup
 import { FinanceForm, type FormTarget } from './finance-form';
 import { EditDebtForm, EditMoneyForm, OffsetForm, SourceForm } from './finance-forms-extra';
 import { DebtList, MovementAmount, OperationList, groupOf, kindLabelOf, personNameOf, sharedSummary, signed, sortedOperations, sourceNameOf, transferRoute } from './finance-lists';
-import { ActionButton, Badge, ButtonGrid, Chip, confirmDiscard, Copy, DraftContext, ErrorText, Help, Inactive, InfoSheet, Input, LinkButton, ListRow, Receipt, ReceiptLine, Surface, Toggle, ui, useFinanceColors } from './finance-ui';
+import { ActionButton, Badge, ButtonGrid, Chip, confirmDiscard, Copy, DraftContext, ErrorText, Help, Inactive, InfoSheet, Input, LinkButton, ListRow, Receipt, ReceiptLine, Surface, Toggle, ToggleChip, ui, useFinanceColors } from './finance-ui';
 import { ScreenFrame } from './screen-frame';
 import { Icon, type IconName } from './icon';
 import { Avatar, SortBar, useListSort, type SortOption } from './list-controls';
@@ -309,11 +309,16 @@ export function PersonScreen() {
   const id = param(useLocalSearchParams<{ id: string }>().id);
   const { state } = useFinanceSession();
   const universe = useUniverse();
+  const [showSettled, setShowSettled] = useState(false);
   const person = state.people.find(item => item.id === id);
   if (!person) return <ScreenFrame title="Persona" back={universe.title}><NotFound what="la persona" /></ScreenFrame>;
   const totals = personTotals(state, person.id);
   const linked = state.debts.filter(item => item.personId === person.id);
   const ids = new Set(linked.map(item => item.id));
+  // Deudas: por defecto solo las pendientes. Las saldadas se añaden al final para que las pendientes no cambien de sitio.
+  const valid = linked.filter(item => !debtVoided(state, item.id));
+  const pending = valid.filter(item => debtTotals(state, item.id).pending > 0);
+  const settled = valid.filter(item => debtTotals(state, item.id).pending === 0);
   const open = (kind: FormTarget['kind']) => universe.openForm({ kind, personId: person.id });
   return <ScreenFrame title={person.name} icon="person" subtitle={person.detail || undefined} back={universe.title} register={{ kind: 'debt', personId: person.id }}>
     <Surface>
@@ -332,7 +337,16 @@ export function PersonScreen() {
         <Help>Lo que me debe y lo que le debo se muestran por separado. «Cruzar cuentas» descuenta uno del otro sin mover dinero: si me debe $20 y le debo $5, queda debiéndome $15. Un cobro o pago puede repartirse entre varias deudas.</Help>
       </View>
     </Surface>
-    <Surface><Copy variant="section">Deudas</Copy><DebtList debts={linked} hidePerson /></Surface>
+    <Surface>
+      <View style={[ui.row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+        <Copy variant="section">Deudas</Copy>
+        <Inactive when={!settled.length}>
+          <ToggleChip label={`Saldadas · ${settled.length}`} accessibilityLabel={`Mostrar deudas saldadas (${settled.length})`}
+            value={showSettled && settled.length > 0} onChange={setShowSettled} iconOn="settledOn" iconOff="settledOff" />
+        </Inactive>
+      </View>
+      <DebtList debts={showSettled ? [...pending, ...settled] : pending} hidePerson />
+    </Surface>
     <Surface><Copy variant="section">Movimientos</Copy><OperationList operations={sortedOperations(state.operations.filter(op => op.personId === person.id || (!!op.debtId && ids.has(op.debtId))))} hidePerson /></Surface>
   </ScreenFrame>;
 }

@@ -42,6 +42,8 @@ const glyphs = {
   reopen: ['undo', 'arrow.uturn.backward'],
   forgive: ['volunteer_activism', 'hand.raised'],
   increase: ['add_circle', 'plus.circle'],
+  settledOff: ['radio_button_unchecked', 'circle'],
+  settledOn: ['check_circle', 'checkmark.circle'],
   back: ['arrow_back', 'chevron.left'],
   chevron: ['chevron_right', 'chevron.right'],
 } as const;
