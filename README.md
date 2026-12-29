@@ -9,7 +9,7 @@ Who owes you, who you owe, and how much money you really have.
 
 React Native · Expo SDK 58 · TypeScript · SQLite
 
-[Features](#features) · [Engineering decisions](#engineering-decisions) · [Run it](#run-it) · [En español](#en-español)
+**[⬇ Download the Android APK](https://github.com/VictorHOB/give-and-take/releases/latest)** · [Features](#features) · [Engineering decisions](#engineering-decisions) · [Run it](#run-it) · [En español](#en-español)
 
 </div>
 
@@ -67,6 +67,10 @@ tests/         Domain, write-planner and backup tests
 
 An action flows one way: **apply** (domain) → **plan** (SQL writes) → **persist** (one transaction) → **update the screen**.
 
+## Install on Android
+
+Download the APK from the [latest release](https://github.com/VictorHOB/give-and-take/releases/latest) and open it on the phone (Android 7.0 or later, 64-bit ARM). Android will ask you to allow installs from this source.
+
 ## Run it
 
 Requires a Node.js version supported by Expo SDK 58.
@@ -91,7 +95,7 @@ I build this app with [Claude Code](https://claude.com/claude-code) under explic
 
 ## En español
 
-**Give & Take** es una app personal para llevar deudas con personas cercanas (lo que me deben y lo que debo) y un poco de finanzas personales. Funciona sin conexión, sin cuenta y sin servidor: los datos se quedan en el dispositivo. Permite repartir un pago entre varias deudas, dividir un gasto, cruzar cuentas, separar el dinero por fuentes y guardar copias de seguridad. La interfaz está en español.
+**Give & Take** es una app personal para llevar deudas con personas cercanas (lo que me deben y lo que debo) y un poco de finanzas personales. Funciona sin conexión, sin cuenta y sin servidor: los datos se quedan en el dispositivo. Permite repartir un pago entre varias deudas, dividir un gasto, cruzar cuentas, separar el dinero por fuentes y guardar copias de seguridad. La interfaz está en español. [Descargar el APK](https://github.com/VictorHOB/give-and-take/releases/latest).
 
 ## License
 

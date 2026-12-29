@@ -34,6 +34,9 @@ yarn-error.*
 .env
 .env*.local
 
+# Copias de seguridad de la app (datos personales)
+give-and-take-*.json
+
 # Claude Code (ajustes personales)
 .claude/settings.local.json
 
